@@ -18,6 +18,7 @@ import io.github.jaeseongs95.sonarkotranslator.seed.RuleSegmentService;
 import io.github.jaeseongs95.sonarkotranslator.seed.SeedArchiveService;
 import io.github.jaeseongs95.sonarkotranslator.seed.SeedDatasetsConfig;
 import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
+import io.github.jaeseongs95.sonarkotranslator.sync.AnalysisWarningsSyncTask;
 import io.github.jaeseongs95.sonarkotranslator.sync.AnalyzerTemplateExtractor;
 import io.github.jaeseongs95.sonarkotranslator.sync.ContainerBridge;
 import io.github.jaeseongs95.sonarkotranslator.sync.DashboardsSyncTask;
@@ -35,6 +36,8 @@ import io.github.jaeseongs95.sonarkotranslator.sync.SonarApiClient;
 import io.github.jaeseongs95.sonarkotranslator.sync.SyncService;
 import io.github.jaeseongs95.sonarkotranslator.sync.UiSyncStore;
 import io.github.jaeseongs95.sonarkotranslator.sync.UiSyncTask;
+import io.github.jaeseongs95.sonarkotranslator.sync.WarningTemplateExtractor;
+import io.github.jaeseongs95.sonarkotranslator.transform.AnalysisWarningsPayloadTransformer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -284,6 +287,19 @@ class H2AnsiSqlServicesTest {
                             cb.withField("MESSAGE", java.lang.constant.ClassDesc.of("java.lang.String"), fb -> fb
                                     .withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_STATIC | java.lang.classfile.ClassFile.ACC_FINAL)
                                     .with(java.lang.classfile.attribute.ConstantValueAttribute.of("Rename field \"%s\" carefully.")));
+                            cb.withMethod("warn", java.lang.constant.MethodTypeDesc.of(java.lang.constant.ClassDesc.ofDescriptor("V")), java.lang.classfile.ClassFile.ACC_PUBLIC, mb -> mb
+                                    .withCode(code -> {
+                                        code.aconst_null();
+                                        code.ldc("Synthetic analysis warning message for '%s'.");
+                                        code.invokeinterface(
+                                                java.lang.constant.ClassDesc.of("org.sonar.api.notifications.AnalysisWarnings"),
+                                                "addUnique",
+                                                java.lang.constant.MethodTypeDesc.of(
+                                                        java.lang.constant.ClassDesc.ofDescriptor("V"),
+                                                        java.lang.constant.ClassDesc.of("java.lang.String"))
+                                        );
+                                        code.return_();
+                                    }));
                         });
                 jos.putNextEntry(new JarEntry("org/sonar/java/checks/DemoCheck.class"));
                 jos.write(chk);
@@ -307,6 +323,9 @@ class H2AnsiSqlServicesTest {
             ContainerBridge fakeBridge = new ContainerBridge() {
                 @Override
                 public String exec(String shellCmd) {
+                    if (shellCmd.contains("sonar-scanner-engine")) {
+                        return "/opt/sq/sonar-java-plugin-8.46.jar\n\n";
+                    }
                     if (shellCmd.contains("extensions/")) {
                         return "/opt/sq/sonar-java-plugin-8.46.jar\n/opt/sq/sonar-unknown-plugin.jar\n";
                     }
@@ -329,7 +348,9 @@ class H2AnsiSqlServicesTest {
             SonarApiClient apiClient = new RestSonarApiClient(syncProps, mapper, emptyBuilderProvider);
             JdbcSonarRuleSourceReader ruleReader = new JdbcSonarRuleSourceReader(syncProps);
             JdbcSonarIssueSourceReader issueReader = new JdbcSonarIssueSourceReader(syncProps);
-            AnalyzerTemplateExtractor templateExtractor = new AnalyzerTemplateExtractor(new IssueTemplateCompiler());
+            IssueTemplateCompiler tplCompiler = new IssueTemplateCompiler();
+            AnalyzerTemplateExtractor templateExtractor = new AnalyzerTemplateExtractor(tplCompiler);
+            WarningTemplateExtractor warningExtractor = new WarningTemplateExtractor(tplCompiler);
             IncrementalDiffExecutor diffExecutor = new IncrementalDiffExecutor(jdbc);
             UiSyncStore syncStore = new UiSyncStore(jdbc, diffExecutor);
             SyncService sync = new SyncService(
@@ -338,6 +359,7 @@ class H2AnsiSqlServicesTest {
                             new RulesSyncTask(ruleReader, jdbc, diffExecutor),
                             new IssuesSyncTask(issueReader, jdbc, diffExecutor),
                             new IssueTemplatesSyncTask(fakeBridge, templateExtractor, jdbc, diffExecutor),
+                            new AnalysisWarningsSyncTask(fakeBridge, warningExtractor, jdbc, diffExecutor),
                             new DashboardsSyncTask(fakeBridge, mapper, syncStore),
                             new SettingsSyncTask(apiClient, mapper, syncStore),
                             new UiSyncTask(fakeBridge, apiClient, jsParser, syncStore)
@@ -345,7 +367,16 @@ class H2AnsiSqlServicesTest {
             );
 
             sync.syncAll("all", settingsFile.toString());
+            sync.syncAll("warnings", null);
             sync.syncAll("issue-templates", null);
+            assertEquals(
+                    16,
+                    tpl.queryForObject(
+                            "SELECT COUNT(*) FROM issue_msg_template_ko WHERE rule_key = ? AND status = 'PENDING'",
+                            Integer.class,
+                            AnalysisWarningsPayloadTransformer.WARNING_RULE_KEY
+                    )
+            );
             assertTrue(Files.isDirectory(workDir));
 
             Path extractedIssues = tempDir.resolve("issues_ext.jsonl.gz");

@@ -31,7 +31,8 @@ class ResponseTransformServiceTest {
                     new RulesPayloadTransformer(),
                     new IssuesPayloadTransformer(issueTranslator),
                     new HotspotsPayloadTransformer(issueTranslator),
-                    new DashboardsPayloadTransformer(mapper)
+                    new DashboardsPayloadTransformer(mapper),
+                    new AnalysisWarningsPayloadTransformer(issueTranslator)
             )
     );
 
@@ -45,7 +46,11 @@ class ResponseTransformServiceTest {
                 "/api/hotspots/show",
                 "/api/hotspots/search",
                 "/api/v2/dashboards",
-                "/api/v2/dashboards/**"
+                "/api/v2/dashboards/**",
+                "/api/ce/analysis_status",
+                "/api/ce/task",
+                "/api/ce/component",
+                "/api/ce/activity"
         );
     }
 
@@ -258,5 +263,87 @@ class ResponseTransformServiceTest {
 
         when(req.path()).thenReturn("/api/other/endpoint");
         assertThat(service.transform(req, "{\"ok\":true}")).isEqualTo("{\"ok\":true}");
+    }
+
+    @Test
+    void transformsAnalysisWarningsAcrossAllCeEndpointsWithFailOpen() throws Exception {
+        Pattern blamePattern = Pattern.compile(
+                "(?s)^\\QMissing blame information for \\E(\\d++)\\Q \\E(.+?)\\Q. This may lead to some features not working correctly. Please check the analysis logs and refer to <a href=\"\\E([^\"]++)\\Q\" rel=\"noopener noreferrer\" target=\"_blank\">the documentation</a>.\\E$");
+        Pattern tokenPattern = Pattern.compile(
+                "(?s)^\\QThe token used for this analysis will expire on: \\E(.+?)\\R\\QAfter this date, the token can no longer be used to execute the analysis.\\E$");
+
+        CacheSnapshot snap = new CacheSnapshot(
+                Map.of(),
+                Map.of(),
+                Map.of(),
+                Map.of(),
+                Map.of(
+                        AnalysisWarningsPayloadTransformer.WARNING_RULE_KEY,
+                        List.of(
+                                new CompiledIssueTemplate(
+                                        AnalysisWarningsPayloadTransformer.WARNING_RULE_KEY,
+                                        blamePattern,
+                                        "$1개 파일에 대한 blame 정보가 누락되었습니다. <a href=\"$3\" rel=\"noopener noreferrer\" target=\"_blank\">문서</a>를 참조하세요.",
+                                        50
+                                ),
+                                new CompiledIssueTemplate(
+                                        AnalysisWarningsPayloadTransformer.WARNING_RULE_KEY,
+                                        tokenPattern,
+                                        "이 분석에 사용된 토큰은 $1에 만료됩니다.\n해당 날짜 이후에는 이 토큰으로 분석을 실행할 수 없습니다.",
+                                        60
+                                )
+                        )
+                ),
+                OffsetDateTime.now()
+        );
+
+        String blame9 = "Missing blame information for 9 files. This may lead to some features not working correctly. Please check the analysis logs and refer to <a href=\"https://docs.sonarsource.com/scm/\" rel=\"noopener noreferrer\" target=\"_blank\">the documentation</a>.";
+        String blame1 = "Missing blame information for 1 file. This may lead to some features not working correctly. Please check the analysis logs and refer to <a href=\"https://docs.sonarsource.com/scm/\" rel=\"noopener noreferrer\" target=\"_blank\">the documentation</a>.";
+        String tokenWarn = "The token used for this analysis will expire on: 2026-12-31\nAfter this date, the token can no longer be used to execute the analysis.";
+
+        JsonNode statusJson = mapper.readTree(String.format("""
+                {"component":{"key":"p1","warnings":[
+                  {"key":"w1","message":%s,"dismissable":false},
+                  {"key":"w2","message":"Unmatched warning message","dismissable":true}
+                ]}}""", mapper.writeValueAsString(blame9)));
+        assertThat(service.transformNode("/api/ce/analysis_status", statusJson, snap)).isTrue();
+        assertThat(statusJson.path("component").path("warnings").get(0).path("message").asString())
+                .isEqualTo("9개 파일에 대한 blame 정보가 누락되었습니다. <a href=\"https://docs.sonarsource.com/scm/\" rel=\"noopener noreferrer\" target=\"_blank\">문서</a>를 참조하세요.");
+        assertThat(statusJson.path("component").path("warnings").get(0).path("key").asString()).isEqualTo("w1");
+        assertThat(statusJson.path("component").path("warnings").get(1).path("message").asString())
+                .isEqualTo("Unmatched warning message");
+
+        JsonNode taskJson = mapper.readTree(String.format("""
+                {"task":{"id":"t1","warningCount":2,"warnings":[%s,"",123],"infoMessages":[%s]}}""",
+                mapper.writeValueAsString(blame1),
+                mapper.writeValueAsString(tokenWarn)));
+        assertThat(service.transformNode("/api/ce/task", taskJson, snap)).isTrue();
+        assertThat(taskJson.path("task").path("warnings").get(0).asString())
+                .startsWith("1개 파일에 대한 blame 정보가 누락되었습니다.");
+        assertThat(taskJson.path("task").path("warningCount").asInt()).isEqualTo(2);
+        assertThat(taskJson.path("task").path("infoMessages").get(0).asString())
+                .contains("이 분석에 사용된 토큰은 2026-12-31에 만료됩니다.");
+
+        JsonNode componentJson = mapper.readTree(String.format("""
+                {"queue":[{"id":"q1","warnings":[%s]}],"current":{"id":"c1","warnings":[%s]}}""",
+                mapper.writeValueAsString(blame1),
+                mapper.writeValueAsString(blame9)));
+        assertThat(service.transformNode("/api/ce/component", componentJson, snap)).isTrue();
+        assertThat(componentJson.path("queue").get(0).path("warnings").get(0).asString())
+                .startsWith("1개 파일에 대한 blame 정보가 누락되었습니다.");
+        assertThat(componentJson.path("current").path("warnings").get(0).asString())
+                .startsWith("9개 파일에 대한 blame 정보가 누락되었습니다.");
+
+        JsonNode activityJson = mapper.readTree(String.format("""
+                {"tasks":[{"id":"a1","warnings":[%s],"infoMessages":["Unmatched info"]}]}""",
+                mapper.writeValueAsString(blame9)));
+        assertThat(service.transformNode("/api/ce/activity", activityJson, snap)).isTrue();
+        assertThat(activityJson.path("tasks").get(0).path("warnings").get(0).asString())
+                .startsWith("9개 파일에 대한 blame 정보가 누락되었습니다.");
+        assertThat(activityJson.path("tasks").get(0).path("infoMessages").get(0).asString())
+                .isEqualTo("Unmatched info");
+
+        assertThat(service.transformNode("/api/ce/analysis_status", mapper.readTree("[]"), snap)).isFalse();
+        assertThat(service.transformNode("/api/ce/task", mapper.readTree("{\"task\":{\"warnings\":[\"Unmatched\"]}}"), snap)).isFalse();
     }
 }

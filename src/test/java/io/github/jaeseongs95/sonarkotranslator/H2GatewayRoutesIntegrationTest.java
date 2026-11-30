@@ -50,6 +50,16 @@ class H2GatewayRoutesIntegrationTest {
                     os.write(b);
                 }
             });
+            mockUpstream.createContext("/api/ce/analysis_status", ex -> {
+                byte[] b = """
+                        {"component":{"key":"demo","name":"Demo","warnings":[{"key":"w1","message":"Missing blame information for 9 files. This may lead to some features not working correctly. Please check the analysis logs and refer to <a href=\\"https://docs.sonarsource.com/scm/\\" rel=\\"noopener noreferrer\\" target=\\"_blank\\">the documentation</a>.","dismissable":false}]}}
+                        """.getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().set("Content-Type", "application/json");
+                ex.sendResponseHeaders(200, b.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(b);
+                }
+            });
             mockUpstream.start();
             mockPort = mockUpstream.getAddress().getPort();
         }
@@ -89,6 +99,18 @@ class H2GatewayRoutesIntegrationTest {
                 VALUES ('java:S100', '__name__', '', 'java', ?, 'Method names', '메서드 명명', 'TRANSLATED', '26.11')
                 """).param(HashUtils.sha256("Method names")).update();
 
+        String blameSrc = "Missing blame information for {0} {1}. This may lead to some features not working correctly. Please check the analysis logs and refer to <a href=\"{2}\" rel=\"noopener noreferrer\" target=\"_blank\">the documentation</a>.";
+        String blameRegex = "(?s)^\\QMissing blame information for \\E(\\d++)\\Q \\E(.+?)\\Q. This may lead to some features not working correctly. Please check the analysis logs and refer to <a href=\"\\E([^\"]++)\\Q\" rel=\"noopener noreferrer\" target=\"_blank\">the documentation</a>.\\E$";
+        jdbc.sql("""
+                INSERT INTO issue_msg_template_ko (rule_key, template_sha256, src_template, match_regex, ko_template, priority, status, sonar_version)
+                VALUES ('__analysis_warning__', ?, ?, ?, ?, 60, 'TRANSLATED', '26.11')
+                """).params(
+                HashUtils.sha256(blameSrc),
+                blameSrc,
+                blameRegex,
+                "$1개 파일에 대한 blame 정보가 누락되었습니다. 이로 인해 일부 기능이 올바르게 작동하지 않을 수 있습니다. 분석 로그를 확인하고 <a href=\"$3\" rel=\"noopener noreferrer\" target=\"_blank\">문서</a>를 참조하세요."
+        ).update();
+
         HttpClient http = HttpClient.newHttpClient();
         HttpResponse<String> reload = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/_l10n/reload"))
@@ -100,6 +122,19 @@ class H2GatewayRoutesIntegrationTest {
                 .header("Accept-Language", "ko-KR").GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, ko.statusCode());
         assertTrue(ko.body().contains("메서드 명명"));
+
+        HttpResponse<String> warnKo = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/ce/analysis_status?component=demo"))
+                .header("Accept-Language", "ko-KR").GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, warnKo.statusCode());
+        assertTrue(warnKo.body().contains("9개 파일에 대한 blame 정보가 누락되었습니다."));
+        assertTrue(warnKo.body().contains(">문서</a>"));
+
+        HttpResponse<String> warnEn = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/ce/analysis_status?component=demo"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, warnEn.statusCode());
+        assertTrue(warnEn.body().contains("Missing blame information for 9 files."));
 
         HttpResponse<String> passthrough = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/system/status"))
