@@ -5,11 +5,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import io.github.jaeseongs95.sonarkotranslator.cache.CacheSnapshot;
+import io.github.jaeseongs95.sonarkotranslator.cache.CompiledIssueTemplate;
+import io.github.jaeseongs95.sonarkotranslator.cache.IssueMsgKey;
 import io.github.jaeseongs95.sonarkotranslator.cache.L10nCacheReader;
 import io.github.jaeseongs95.sonarkotranslator.cache.SectionKey;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
@@ -20,13 +23,14 @@ class ResponseTransformServiceTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final L10nCacheReader cacheReader = mock(L10nCacheReader.class);
+    private final IssueMessageTranslator issueTranslator = new IssueMessageTranslator();
     private final ResponseTransformService service = new ResponseTransformService(
             cacheReader,
             mapper,
             List.of(
                     new RulesPayloadTransformer(),
-                    new IssuesPayloadTransformer(),
-                    new HotspotsPayloadTransformer(),
+                    new IssuesPayloadTransformer(issueTranslator),
+                    new HotspotsPayloadTransformer(issueTranslator),
                     new DashboardsPayloadTransformer(mapper)
             )
     );
@@ -37,7 +41,9 @@ class ResponseTransformServiceTest {
                 "/api/rules/show",
                 "/api/rules/search",
                 "/api/issues/search",
+                "/api/issues/list",
                 "/api/hotspots/show",
+                "/api/hotspots/search",
                 "/api/v2/dashboards",
                 "/api/v2/dashboards/**"
         );
@@ -111,6 +117,22 @@ class ResponseTransformServiceTest {
                         new SectionKey("java:S100", "how_to_fix", ""), "<p>권고</p>"
                 ),
                 Map.of("dashboard.sec.name", "보안"),
+                Map.of(
+                        new IssueMsgKey("java:S100", "Make this MessageDigest a local variable."),
+                        "이 MessageDigest를 지역 변수로 만드세요.",
+                        new IssueMsgKey("java:S100", "Secondary detail here."),
+                        "보조 위치 상세 안내입니다."
+                ),
+                Map.of(
+                        "java:S2077", List.of(
+                                new CompiledIssueTemplate(
+                                        "java:S2077",
+                                        Pattern.compile("^Make sure using a dynamically formatted SQL query is safe here\\.$"),
+                                        "여기서는 동적으로 포맷된 SQL 쿼리를 사용하는 것이 안전한지 확인하세요.",
+                                        50
+                                )
+                        )
+                ),
                 OffsetDateTime.now()
         );
 
@@ -118,9 +140,27 @@ class ResponseTransformServiceTest {
         assertThat(service.transformNode("/api/rules/search", rulesSearch, snap)).isTrue();
         assertThat(rulesSearch.path("rules").get(0).path("name").asString()).isEqualTo("규칙 이름");
 
-        JsonNode issuesSearch = mapper.readTree("{\"rules\":[{\"key\":\"java:S100\",\"name\":\"orig\"}]}");
+        JsonNode issuesSearch = mapper.readTree("""
+                {
+                  "rules":[{"key":"java:S100","name":"orig"}],
+                  "issues":[{
+                    "rule":"java:S100",
+                    "message":"Make this MessageDigest a local variable.",
+                    "messageFormattings":[{"start":10,"end":23,"type":"CODE"}],
+                    "flows":[{"locations":[{"msg":"Secondary detail here.","msgFormattings":[]}]}]
+                  }]
+                }""");
         assertThat(service.transformNode("/api/issues/search", issuesSearch, snap)).isTrue();
         assertThat(issuesSearch.path("rules").get(0).path("name").asString()).isEqualTo("규칙 이름");
+        assertThat(issuesSearch.path("issues").get(0).path("message").asString())
+                .isEqualTo("이 MessageDigest를 지역 변수로 만드세요.");
+        assertThat(issuesSearch.path("issues").get(0).path("flows").get(0).path("locations").get(0).path("msg").asString())
+                .isEqualTo("보조 위치 상세 안내입니다.");
+
+        JsonNode issuesList = mapper.readTree("{\"issues\":[{\"rule\":\"java:S2077\",\"message\":\"Make sure using a dynamically formatted SQL query is safe here.\"}]}");
+        assertThat(service.transformNode("/api/issues/list", issuesList, snap)).isTrue();
+        assertThat(issuesList.path("issues").get(0).path("message").asString())
+                .isEqualTo("여기서는 동적으로 포맷된 SQL 쿼리를 사용하는 것이 안전한지 확인하세요.");
 
         JsonNode hotspot = mapper.readTree("""
                 {
@@ -130,12 +170,21 @@ class ResponseTransformServiceTest {
                     "riskDescription": "r",
                     "vulnerabilityDescription": "v",
                     "fixRecommendations": "f"
-                  }
+                  },
+                  "message": "Make this MessageDigest a local variable.",
+                  "flows": [{"locations": [{"msg": "Secondary detail here."}]}]
                 }""");
         assertThat(service.transformNode("/api/hotspots/show", hotspot, snap)).isTrue();
         assertThat(hotspot.path("rule").path("riskDescription").asString()).isEqualTo("<p>원인</p>");
         assertThat(hotspot.path("rule").path("vulnerabilityDescription").asString()).isEqualTo("<p>평가</p>");
         assertThat(hotspot.path("rule").path("fixRecommendations").asString()).isEqualTo("<p>권고</p>");
+        assertThat(hotspot.path("message").asString()).isEqualTo("이 MessageDigest를 지역 변수로 만드세요.");
+
+        JsonNode hotspotSearch = mapper.readTree("""
+                {"hotspots":[{"ruleKey":"java:S2077","message":"Make sure using a dynamically formatted SQL query is safe here."}]}""");
+        assertThat(service.transformNode("/api/hotspots/search", hotspotSearch, snap)).isTrue();
+        assertThat(hotspotSearch.path("hotspots").get(0).path("message").asString())
+                .isEqualTo("여기서는 동적으로 포맷된 SQL 쿼리를 사용하는 것이 안전한지 확인하세요.");
 
         JsonNode dashList = mapper.readTree("{\"builtInDashboards\":[{\"key\":\"sec\",\"name\":\"Sec\"}]}");
         assertThat(service.transformNode("/api/v2/dashboards/built-in", dashList, snap)).isTrue();

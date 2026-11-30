@@ -25,7 +25,7 @@ public class SyncService {
         System.out.println("SonarQube version: " + version);
         SyncContext ctx = new SyncContext(version, settingsJsonPath);
         for (SyncTask task : tasks) {
-            if ("all".equals(scope) || task.scope().equals(scope)) {
+            if (("all".equals(scope) && task.includedInAll()) || task.scope().equals(scope)) {
                 task.sync(ctx);
             }
         }

@@ -1,9 +1,13 @@
 package io.github.jaeseongs95.sonarkotranslator.cache;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -58,6 +62,10 @@ public class L10nCacheService implements L10nCacheReader, L10nCacheReloader {
                       SELECT MAX(modi_dttm) AS modi_dttm FROM rule_l10n_ko WHERE status = 'TRANSLATED'
                       UNION ALL
                       SELECT MAX(modi_dttm) AS modi_dttm FROM ui_l10n_ko WHERE source_type = 'DASHBOARD' AND status = 'TRANSLATED'
+                      UNION ALL
+                      SELECT MAX(modi_dttm) AS modi_dttm FROM issue_msg_ko WHERE status = 'TRANSLATED'
+                      UNION ALL
+                      SELECT MAX(modi_dttm) AS modi_dttm FROM issue_msg_template_ko WHERE status = 'TRANSLATED'
                   ) combined
                 """)
                 .query(OffsetDateTime.class)
@@ -103,14 +111,57 @@ public class L10nCacheService implements L10nCacheReader, L10nCacheReloader {
                 })
                 .list();
 
+        Map<IssueMsgKey, String> issueMessages = new HashMap<>();
+        jdbc.sql("""
+                SELECT rule_key, src_text, ko_text
+                  FROM issue_msg_ko
+                 WHERE status = 'TRANSLATED' AND ko_text IS NOT NULL
+                """)
+                .query((rs, _rowNum) -> {
+                    issueMessages.put(new IssueMsgKey(rs.getString("rule_key"), rs.getString("src_text")),
+                            rs.getString("ko_text"));
+                    return null;
+                })
+                .list();
+
+        Map<String, List<CompiledIssueTemplate>> rawTemplates = new HashMap<>();
+        jdbc.sql("""
+                SELECT rule_key, match_regex, ko_template, priority
+                  FROM issue_msg_template_ko
+                 WHERE status = 'TRANSLATED' AND ko_template IS NOT NULL
+                 ORDER BY priority ASC, CHAR_LENGTH(src_template) DESC
+                """)
+                .query((rs, _rowNum) -> {
+                    String rk = rs.getString("rule_key");
+                    String regex = rs.getString("match_regex");
+                    String koTpl = rs.getString("ko_template");
+                    int prio = rs.getInt("priority");
+                    try {
+                        Pattern compiled = Pattern.compile(regex);
+                        rawTemplates.computeIfAbsent(rk, _k -> new ArrayList<>())
+                                .add(new CompiledIssueTemplate(rk, compiled, koTpl, prio));
+                    } catch (PatternSyntaxException e) {
+                        log.warn("Skipping invalid issue template regex for {}: {}", rk, e.getMessage());
+                    }
+                    return null;
+                })
+                .list();
+
+        Map<String, List<CompiledIssueTemplate>> immutableTemplates = new HashMap<>();
+        for (Map.Entry<String, List<CompiledIssueTemplate>> e : rawTemplates.entrySet()) {
+            immutableTemplates.put(e.getKey(), List.copyOf(e.getValue()));
+        }
+
         snapshotRef.set(new CacheSnapshot(
                 Map.copyOf(names),
                 Map.copyOf(sections),
                 Map.copyOf(dashboards),
+                Map.copyOf(issueMessages),
+                Map.copyOf(immutableTemplates),
                 latest
         ));
-        log.info("Loaded l10n cache: ruleNames={}, ruleSections={}, dashboards={}",
-                names.size(), sections.size(), dashboards.size());
+        log.info("Loaded l10n cache: ruleNames={}, ruleSections={}, dashboards={}, issueMessages={}, issueTemplateRules={}",
+                names.size(), sections.size(), dashboards.size(), issueMessages.size(), immutableTemplates.size());
         return true;
     }
 }

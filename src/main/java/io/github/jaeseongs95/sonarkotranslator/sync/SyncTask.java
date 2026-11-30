@@ -6,5 +6,9 @@ public interface SyncTask {
 
     int order();
 
+    default boolean includedInAll() {
+        return true;
+    }
+
     void sync(SyncContext ctx) throws Exception;
 }

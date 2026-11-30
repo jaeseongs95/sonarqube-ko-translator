@@ -8,10 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.sun.net.httpserver.HttpServer;
 import io.github.jaeseongs95.sonarkotranslator.dom.HtmlRuleDomService;
 import io.github.jaeseongs95.sonarkotranslator.dom.SegmentItem;
+import io.github.jaeseongs95.sonarkotranslator.seed.IssueTranslationService;
 import io.github.jaeseongs95.sonarkotranslator.seed.RuleSegmentService;
 import io.github.jaeseongs95.sonarkotranslator.seed.SeedArchiveService;
 import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
 import io.github.jaeseongs95.sonarkotranslator.service.HashUtils;
+import io.github.jaeseongs95.sonarkotranslator.sync.IssueTemplateCompiler;
+import io.github.jaeseongs95.sonarkotranslator.sync.IssueTemplateSpec;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -93,6 +96,23 @@ class LocalPostgresGatewayIntegrationTest {
                     os.write(bytes);
                 }
             });
+            mockUpstream.createContext("/api/issues/search", exchange -> {
+                String json = """
+                        {
+                          "rules":[{"key":"java:S100","name":"Method names should comply with a naming convention"}],
+                          "issues":[{
+                            "rule":"java:S100",
+                            "message":"Rename \\"Bad_Name\\" to match convention.",
+                            "messageFormattings":[{"start":8,"end":16,"type":"CODE"}]
+                          }]
+                        }""";
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
+            });
             mockUpstream.createContext("/api/system/status", exchange -> {
                 byte[] bytes = "{\"status\":\"UP\",\"version\":\"26.11\"}".getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -142,6 +162,12 @@ class LocalPostgresGatewayIntegrationTest {
     private SeedArchiveService seedArchiveService;
 
     @Autowired
+    private IssueTranslationService issueTranslationService;
+
+    @Autowired
+    private IssueTemplateCompiler templateCompiler;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @Test
@@ -155,6 +181,20 @@ class LocalPostgresGatewayIntegrationTest {
 
         jdbc.sql("DELETE FROM ui_l10n_ko").update();
         jdbc.sql("DELETE FROM rule_l10n_ko").update();
+        jdbc.sql("DELETE FROM issue_msg_ko").update();
+        jdbc.sql("DELETE FROM issue_msg_template_ko").update();
+
+        IssueTemplateSpec tplSpec = templateCompiler.compile("java:S100", "Rename \"%s\" to match convention.");
+        String tplHash = HashUtils.sha256(tplSpec.srcTemplate());
+        jdbc.sql("""
+                INSERT INTO issue_msg_template_ko (rule_key, template_sha256, src_template, match_regex, priority, status, sonar_version)
+                VALUES (?, ?, ?, ?, ?, 'PENDING', '26.11.0.134175')
+                """)
+                .params(tplSpec.ruleKey(), tplHash, tplSpec.srcTemplate(), tplSpec.matchRegex(), tplSpec.priority())
+                .update();
+        Path issuekoPath = tempDir.resolve("issue_ko.json");
+        objectMapper.writeValue(issuekoPath.toFile(), Map.of("tpl:java:S100|" + tplHash, "규칙에 맞도록 \"$1\"의 이름을 변경하세요."));
+        assertEquals(1, issueTranslationService.importIssues(issuekoPath));
 
         String dashNameKey = "dashboard.project-health.name";
         String dashDescKey = "dashboard.project-health.description";
@@ -226,6 +266,7 @@ class LocalPostgresGatewayIntegrationTest {
         assertEquals(1, reloadJson.get("ruleNames").asInt());
         assertEquals(1, reloadJson.get("ruleSections").asInt());
         assertEquals(2, reloadJson.get("dashboards").asInt());
+        assertEquals(1, reloadJson.get("issueTemplates").asInt());
 
         HttpResponse<String> koRuleRes = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/show?rule=java:S100"))
@@ -265,19 +306,33 @@ class LocalPostgresGatewayIntegrationTest {
         assertEquals(200, statusRes.statusCode());
         assertTrue(statusRes.body().contains("\"status\":\"UP\""));
 
+        HttpResponse<String> issuesKoRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/issues/search?projects=demo"))
+                .header("Accept-Language", "ko-KR")
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, issuesKoRes.statusCode());
+        JsonNode issuesRoot = objectMapper.readTree(issuesKoRes.body());
+        assertEquals("규칙에 맞도록 \"Bad_Name\"의 이름을 변경하세요.",
+                issuesRoot.get("issues").get(0).get("message").asString());
+
         Path seedDir = tempDir.resolve("seed");
         seedArchiveService.exportSeed(seedDir);
         assertTrue(Files.exists(seedDir.resolve("ui_l10n_ko.jsonl.gz")));
         assertTrue(Files.exists(seedDir.resolve("rule_l10n_ko.jsonl.gz")));
+        assertTrue(Files.exists(seedDir.resolve("issue_msg_template_ko.jsonl.gz")));
 
         jdbc.sql("DELETE FROM ui_l10n_ko").update();
         jdbc.sql("DELETE FROM rule_l10n_ko").update();
+        jdbc.sql("DELETE FROM issue_msg_template_ko").update();
         seedArchiveService.importSeed(seedDir);
 
         Integer uiRestored = jdbc.sql("SELECT COUNT(*) FROM ui_l10n_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
         Integer ruleRestored = jdbc.sql("SELECT COUNT(*) FROM rule_l10n_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
+        Integer tplRestored = jdbc.sql("SELECT COUNT(*) FROM issue_msg_template_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
         assertEquals(3, uiRestored);
         assertEquals(2, ruleRestored);
+        assertEquals(1, tplRestored);
         assertNotNull(HtmlRuleDomService.segmentId("title", ruleNameSrc));
     }
 

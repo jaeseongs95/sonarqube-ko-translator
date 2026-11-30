@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import io.github.jaeseongs95.sonarkotranslator.seed.IssueTranslationService;
 import io.github.jaeseongs95.sonarkotranslator.seed.RuleSegmentService;
 import io.github.jaeseongs95.sonarkotranslator.seed.SeedArchiveService;
 import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
@@ -24,6 +25,7 @@ class CliDispatcherTest {
         PluginJarBuilderService jar = mock(PluginJarBuilderService.class);
         RuleSegmentService ruleSegs = mock(RuleSegmentService.class);
         SeedArchiveService seedArchive = mock(SeedArchiveService.class);
+        IssueTranslationService issueService = mock(IssueTranslationService.class);
 
         CliCommandsConfig cfg = new CliCommandsConfig();
         CliDispatcher dispatcher = new CliDispatcher(List.of(
@@ -33,12 +35,14 @@ class CliDispatcherTest {
                 cfg.extractRulesCommand(ruleSegs),
                 cfg.reconstructRulesCommand(ruleSegs),
                 cfg.exportSeedCommand(seedArchive),
-                cfg.importSeedCommand(seedArchive)
+                cfg.importSeedCommand(seedArchive),
+                cfg.extractIssuesCommand(issueService),
+                cfg.importIssuesCommand(issueService)
         ));
 
         dispatcher.run(new DefaultApplicationArguments());
         dispatcher.run(new DefaultApplicationArguments("--server.port=9000"));
-        verifyNoInteractions(sync, uiImport, jar, ruleSegs, seedArchive);
+        verifyNoInteractions(sync, uiImport, jar, ruleSegs, seedArchive, issueService);
 
         dispatcher.run(new DefaultApplicationArguments("sync", "--scope", "rules", "--settings-json", "/tmp/s.json"));
         verify(sync).syncAll("rules", "/tmp/s.json");
@@ -60,6 +64,12 @@ class CliDispatcherTest {
 
         dispatcher.run(new DefaultApplicationArguments("import-seed", "--seed-dir", "/tmp/seed"));
         verify(seedArchive).importSeed(Path.of("/tmp/seed"));
+
+        dispatcher.run(new DefaultApplicationArguments("extract-issues", "--out", "/tmp/issues.jsonl.gz"));
+        verify(issueService).extractIssues(Path.of("/tmp/issues.jsonl.gz"));
+
+        dispatcher.run(new DefaultApplicationArguments("import-issues", "--in", "/tmp/issues-ko.json.gz"));
+        verify(issueService).importIssues(Path.of("/tmp/issues-ko.json.gz"));
 
         DefaultApplicationArguments unknownCmd = new DefaultApplicationArguments("unknown-cmd");
         assertThrows(IllegalArgumentException.class, () -> dispatcher.run(unknownCmd));

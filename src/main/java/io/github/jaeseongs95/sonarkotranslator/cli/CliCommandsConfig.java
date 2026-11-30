@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.sonarkotranslator.cli;
 
+import io.github.jaeseongs95.sonarkotranslator.seed.IssueTranslationService;
 import io.github.jaeseongs95.sonarkotranslator.seed.RuleSegmentService;
 import io.github.jaeseongs95.sonarkotranslator.seed.SeedArchiveService;
 import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
@@ -74,5 +75,17 @@ public class CliCommandsConfig {
     CliCommand importSeedCommand(SeedArchiveService seedArchiveService) {
         return command("import-seed", opts -> seedArchiveService.importSeed(
                 Path.of(opts.getOrDefault("--seed-dir", "/opt/sonarqube-l10n/seed"))));
+    }
+
+    @Bean
+    CliCommand extractIssuesCommand(IssueTranslationService issueTranslationService) {
+        return command("extract-issues", opts -> issueTranslationService.extractIssues(
+                Path.of(opts.getOrDefault("--out", "/tmp/issue_msg_segments.jsonl.gz"))));
+    }
+
+    @Bean
+    CliCommand importIssuesCommand(IssueTranslationService issueTranslationService) {
+        return command("import-issues", opts ->
+                issueTranslationService.importIssues(Path.of(CliDispatcher.requireOpt(opts, "--in"))));
     }
 }

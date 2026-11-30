@@ -26,6 +26,8 @@ class L10nAdminControllerTest {
                 Map.of("java:S100", "제목"),
                 Map.of(new SectionKey("java:S100", "how_to_fix", ""), "<p>내용</p>"),
                 Map.of("dashboard.d1.name", "대시보드"),
+                Map.of(),
+                Map.of(),
                 OffsetDateTime.now()
         );
         when(cacheReloader.reload(true)).thenReturn(true);
@@ -40,6 +42,8 @@ class L10nAdminControllerTest {
             assertEquals(HttpStatus.OK, resp.getStatusCode());
             assertEquals(Boolean.TRUE, resp.getBody().get("reloaded"));
             assertEquals(1, resp.getBody().get("ruleNames"));
+            assertEquals(0, resp.getBody().get("issueMessages"));
+            assertEquals(0, resp.getBody().get("issueTemplates"));
         }
 
         HttpServletRequest external = mock(HttpServletRequest.class);

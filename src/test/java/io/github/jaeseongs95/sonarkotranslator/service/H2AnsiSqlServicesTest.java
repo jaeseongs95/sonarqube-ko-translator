@@ -13,14 +13,20 @@ import io.github.jaeseongs95.sonarkotranslator.cache.CacheSnapshot;
 import io.github.jaeseongs95.sonarkotranslator.cache.L10nCacheService;
 import io.github.jaeseongs95.sonarkotranslator.config.L10nAppProperties;
 import io.github.jaeseongs95.sonarkotranslator.dom.HtmlRuleDomService;
+import io.github.jaeseongs95.sonarkotranslator.seed.IssueTranslationService;
 import io.github.jaeseongs95.sonarkotranslator.seed.RuleSegmentService;
 import io.github.jaeseongs95.sonarkotranslator.seed.SeedArchiveService;
 import io.github.jaeseongs95.sonarkotranslator.seed.SeedDatasetsConfig;
 import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
+import io.github.jaeseongs95.sonarkotranslator.sync.AnalyzerTemplateExtractor;
 import io.github.jaeseongs95.sonarkotranslator.sync.ContainerBridge;
 import io.github.jaeseongs95.sonarkotranslator.sync.DashboardsSyncTask;
 import io.github.jaeseongs95.sonarkotranslator.sync.DockerContainerBridge;
 import io.github.jaeseongs95.sonarkotranslator.sync.IncrementalDiffExecutor;
+import io.github.jaeseongs95.sonarkotranslator.sync.IssueTemplateCompiler;
+import io.github.jaeseongs95.sonarkotranslator.sync.IssueTemplatesSyncTask;
+import io.github.jaeseongs95.sonarkotranslator.sync.IssuesSyncTask;
+import io.github.jaeseongs95.sonarkotranslator.sync.JdbcSonarIssueSourceReader;
 import io.github.jaeseongs95.sonarkotranslator.sync.JdbcSonarRuleSourceReader;
 import io.github.jaeseongs95.sonarkotranslator.sync.RestSonarApiClient;
 import io.github.jaeseongs95.sonarkotranslator.sync.RulesSyncTask;
@@ -85,10 +91,12 @@ class H2AnsiSqlServicesTest {
         // 1. Seed & segment services coverage
         UiTranslationImportService uiImportService = new UiTranslationImportService(jdbc, mapper);
         RuleSegmentService ruleSegmentService = new RuleSegmentService(jdbc, tpl, mapper, domService);
+        IssueTranslationService issueTranslationService = new IssueTranslationService(jdbc, tpl, mapper);
         SeedDatasetsConfig datasetsConfig = new SeedDatasetsConfig();
         SeedArchiveService seedArchiveService = new SeedArchiveService(List.of(
                 datasetsConfig.ruleSeedDataset(jdbc, mapper),
-                datasetsConfig.uiSeedDataset(jdbc, mapper)
+                datasetsConfig.uiSeedDataset(jdbc, mapper),
+                datasetsConfig.issueTemplateSeedDataset(jdbc, mapper)
         ));
 
         tpl.update("""
@@ -133,13 +141,28 @@ class H2AnsiSqlServicesTest {
         ruleSegmentService.reconstructRules(transJson);
 
         Path seedDir = tempDir.resolve("seed");
+        String tplRegex = "^Make this MessageDigest a local variable\\.$";
+        String badRegex = "[invalid(";
+        tpl.update("""
+                INSERT INTO issue_msg_ko (rule_key, src_sha256, src_text, ko_text, status, sonar_version)
+                VALUES ('java:S9428', ?, 'Make this MessageDigest a local variable.', '이 MessageDigest를 지역 변수로 만드세요.', 'TRANSLATED', '26.11')
+                """, HashUtils.sha256("Make this MessageDigest a local variable."));
+        tpl.update("""
+                INSERT INTO issue_msg_template_ko (rule_key, template_sha256, src_template, match_regex, ko_template, priority, status, sonar_version)
+                VALUES ('java:S9428', ?, 'Make this MessageDigest a local variable.', ?, '템플릿 번역', 50, 'TRANSLATED', '26.11'),
+                       ('java:BAD', ?, 'Bad regex', ?, '잘못된 정규식', 90, 'TRANSLATED', '26.11')
+                """,
+                HashUtils.sha256("Make this MessageDigest a local variable."), tplRegex,
+                HashUtils.sha256("Bad regex"), badRegex);
         seedArchiveService.exportSeed(seedDir);
         seedArchiveService.importSeed(seedDir); // MATCHED path
         tpl.update("DELETE FROM ui_l10n_ko");
         tpl.update("DELETE FROM rule_l10n_ko");
+        tpl.update("DELETE FROM issue_msg_template_ko");
         seedArchiveService.importSeed(seedDir); // NOT MATCHED path
         assertEquals(4, tpl.queryForObject("SELECT COUNT(*) FROM ui_l10n_ko WHERE status='TRANSLATED'", Integer.class));
         assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM rule_l10n_ko WHERE status='TRANSLATED'", Integer.class));
+        assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_template_ko WHERE status='TRANSLATED'", Integer.class));
 
         // 2. PluginJarBuilderService coverage
         Path origJar = tempDir.resolve("orig.jar");
@@ -217,8 +240,10 @@ class H2AnsiSqlServicesTest {
                  Statement st = conn.createStatement()) {
                 st.execute("CREATE TABLE rules (uuid VARCHAR(50), plugin_name VARCHAR(50), plugin_rule_key VARCHAR(50), language VARCHAR(20), name VARCHAR(200), status VARCHAR(20))");
                 st.execute("CREATE TABLE rule_desc_sections (rule_uuid VARCHAR(50), kee VARCHAR(50), context_key VARCHAR(50), content VARCHAR(1000))");
+                st.execute("CREATE TABLE issues (kee VARCHAR(50), rule_uuid VARCHAR(50), message VARCHAR(1000))");
                 st.execute("INSERT INTO rules VALUES ('u1','java','S100','java','New Rule','READY'), ('u2','java','S999','java','Removed','REMOVED')");
                 st.execute("INSERT INTO rule_desc_sections VALUES ('u1','root_cause','','<p>Body</p>'), ('u_missing','root_cause','','<p>Skip</p>')");
+                st.execute("INSERT INTO issues VALUES ('i1','u1','Rename field \"FOO\" carefully.'), ('i2','u_missing','Ignore missing rule')");
             }
 
             Path workDir = tempDir.resolve("work");
@@ -244,6 +269,26 @@ class H2AnsiSqlServicesTest {
                 jos.write("{}".getBytes(StandardCharsets.UTF_8));
                 jos.closeEntry();
             }
+            Path mockJavaPluginJar = tempDir.resolve("sonar-java-plugin-8.46.jar");
+            try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(mockJavaPluginJar))) {
+                byte[] chk = java.lang.classfile.ClassFile.of().build(
+                        java.lang.constant.ClassDesc.of("org.sonar.java.checks.DemoCheck"),
+                        cb -> {
+                            cb.with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                                    java.lang.classfile.Annotation.of(
+                                            java.lang.constant.ClassDesc.ofDescriptor("Lorg/sonar/check/Rule;"),
+                                            java.lang.classfile.AnnotationElement.of("key",
+                                                    java.lang.classfile.AnnotationValue.ofString("S100"))
+                                    )
+                            ));
+                            cb.withField("MESSAGE", java.lang.constant.ClassDesc.of("java.lang.String"), fb -> fb
+                                    .withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_STATIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                                    .with(java.lang.classfile.attribute.ConstantValueAttribute.of("Rename field \"%s\" carefully.")));
+                        });
+                jos.putNextEntry(new JarEntry("org/sonar/java/checks/DemoCheck.class"));
+                jos.write(chk);
+                jos.closeEntry();
+            }
             Path settingsFile = tempDir.resolve("settings.json");
             Files.writeString(settingsFile, "[{\"key\":\"s1\",\"category\":\"General\",\"name\":\"Set 1\",\"description\":\"Desc 1\"}]");
 
@@ -262,12 +307,17 @@ class H2AnsiSqlServicesTest {
             ContainerBridge fakeBridge = new ContainerBridge() {
                 @Override
                 public String exec(String shellCmd) {
+                    if (shellCmd.contains("extensions/")) {
+                        return "/opt/sq/sonar-java-plugin-8.46.jar\n/opt/sq/sonar-unknown-plugin.jar\n";
+                    }
                     return shellCmd.contains("messages-") ? "/opt/sq/messages-1.js" : "/opt/sq/sonar-app.jar";
                 }
 
                 @Override
                 public void copyFromContainer(String containerPath, Path dest) throws IOException {
-                    Files.copy(containerPath.contains("messages-") ? mockJs : mockAppJar, dest, StandardCopyOption.REPLACE_EXISTING);
+                    Path src = containerPath.contains("messages-") ? mockJs
+                            : containerPath.contains("sonar-java-plugin") ? mockJavaPluginJar : mockAppJar;
+                    Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
                 }
 
                 @Override
@@ -278,12 +328,16 @@ class H2AnsiSqlServicesTest {
 
             SonarApiClient apiClient = new RestSonarApiClient(syncProps, mapper, emptyBuilderProvider);
             JdbcSonarRuleSourceReader ruleReader = new JdbcSonarRuleSourceReader(syncProps);
+            JdbcSonarIssueSourceReader issueReader = new JdbcSonarIssueSourceReader(syncProps);
+            AnalyzerTemplateExtractor templateExtractor = new AnalyzerTemplateExtractor(new IssueTemplateCompiler());
             IncrementalDiffExecutor diffExecutor = new IncrementalDiffExecutor(jdbc);
             UiSyncStore syncStore = new UiSyncStore(jdbc, diffExecutor);
             SyncService sync = new SyncService(
                     apiClient,
                     List.of(
                             new RulesSyncTask(ruleReader, jdbc, diffExecutor),
+                            new IssuesSyncTask(issueReader, jdbc, diffExecutor),
+                            new IssueTemplatesSyncTask(fakeBridge, templateExtractor, jdbc, diffExecutor),
                             new DashboardsSyncTask(fakeBridge, mapper, syncStore),
                             new SettingsSyncTask(apiClient, mapper, syncStore),
                             new UiSyncTask(fakeBridge, apiClient, jsParser, syncStore)
@@ -291,7 +345,20 @@ class H2AnsiSqlServicesTest {
             );
 
             sync.syncAll("all", settingsFile.toString());
+            sync.syncAll("issue-templates", null);
             assertTrue(Files.isDirectory(workDir));
+
+            Path extractedIssues = tempDir.resolve("issues_ext.jsonl.gz");
+            assertTrue(issueTranslationService.extractIssues(extractedIssues) >= 2);
+            Path translatedIssues = tempDir.resolve("issues_ko.json");
+            String msgHash = HashUtils.sha256("Rename field \"FOO\" carefully.");
+            String tplHash = HashUtils.sha256("Rename field \"{0}\" carefully.");
+            mapper.writeValue(translatedIssues.toFile(), Map.of(
+                    "issue:java:S100|" + msgHash, "\"FOO\" 필드의 이름을 주의해서 변경하세요.",
+                    "tpl:java:S100|" + tplHash, "\"$1\" 필드의 이름을 주의해서 변경하세요.",
+                    "other:ignored", "skip"
+            ));
+            assertTrue(issueTranslationService.importIssues(translatedIssues) >= 2);
 
             // Second sync pass: NEEDS_UPDATE + DEPRECATED
             Files.writeString(mockJs, "var e={\"core.ok\":\"OK changed\",\"other.fe\":\"X\"};export{e as t};");
