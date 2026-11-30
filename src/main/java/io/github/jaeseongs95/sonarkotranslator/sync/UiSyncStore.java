@@ -30,10 +30,20 @@ public class UiSyncStore {
             return;
         }
         Set<String> types = new HashSet<>();
-        Map<String, UiSourceRow> sources = new LinkedHashMap<>();
         for (UiSourceRow r : rows) {
             types.add(r.sourceType());
-            sources.put(r.msgKey(), r);
+        }
+        Set<String> ownedByOtherType = new HashSet<>(
+                jdbc.sql("SELECT msg_key FROM ui_l10n_ko WHERE source_type NOT IN (:types)")
+                        .param("types", types)
+                        .query(String.class)
+                        .list()
+        );
+        Map<String, UiSourceRow> sources = new LinkedHashMap<>();
+        for (UiSourceRow r : rows) {
+            if (!ownedByOtherType.contains(r.msgKey())) {
+                sources.put(r.msgKey(), r);
+            }
         }
         Map<String, ExistingState> existing = new HashMap<>();
         jdbc.sql("SELECT msg_key, src_sha256, status FROM ui_l10n_ko WHERE source_type IN (:types)")

@@ -9,7 +9,6 @@ import io.github.jaeseongs95.sonarkotranslator.seed.IssueTranslationService;
 import io.github.jaeseongs95.sonarkotranslator.seed.RuleSegmentService;
 import io.github.jaeseongs95.sonarkotranslator.seed.SeedArchiveService;
 import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
-import io.github.jaeseongs95.sonarkotranslator.service.PluginJarBuilderService;
 import io.github.jaeseongs95.sonarkotranslator.sync.SyncService;
 import java.nio.file.Path;
 import java.util.List;
@@ -22,7 +21,6 @@ class CliDispatcherTest {
     void dispatchesAllRegisteredCommandsAndValidatesFlags() throws Exception {
         SyncService sync = mock(SyncService.class);
         UiTranslationImportService uiImport = mock(UiTranslationImportService.class);
-        PluginJarBuilderService jar = mock(PluginJarBuilderService.class);
         RuleSegmentService ruleSegs = mock(RuleSegmentService.class);
         SeedArchiveService seedArchive = mock(SeedArchiveService.class);
         IssueTranslationService issueService = mock(IssueTranslationService.class);
@@ -31,7 +29,6 @@ class CliDispatcherTest {
         CliDispatcher dispatcher = new CliDispatcher(List.of(
                 cfg.syncCommand(sync),
                 cfg.importUiCommand(uiImport),
-                cfg.buildJarCommand(jar),
                 cfg.extractRulesCommand(ruleSegs),
                 cfg.reconstructRulesCommand(ruleSegs),
                 cfg.exportSeedCommand(seedArchive),
@@ -42,16 +39,13 @@ class CliDispatcherTest {
 
         dispatcher.run(new DefaultApplicationArguments());
         dispatcher.run(new DefaultApplicationArguments("--server.port=9000"));
-        verifyNoInteractions(sync, uiImport, jar, ruleSegs, seedArchive, issueService);
+        verifyNoInteractions(sync, uiImport, ruleSegs, seedArchive, issueService);
 
         dispatcher.run(new DefaultApplicationArguments("sync", "--scope", "rules", "--settings-json", "/tmp/s.json"));
         verify(sync).syncAll("rules", "/tmp/s.json");
 
         dispatcher.run(new DefaultApplicationArguments("import-ui", "--in", "/tmp/ui.json"));
         verify(uiImport).importUi(Path.of("/tmp/ui.json"));
-
-        dispatcher.run(new DefaultApplicationArguments("build-jar", "--orig-jar", "/tmp/o.jar", "--out-jar", "/tmp/t.jar"));
-        verify(jar).buildJar("/tmp/o.jar", "/tmp/t.jar");
 
         dispatcher.run(new DefaultApplicationArguments("extract-rules", "--out", "/tmp/ext.jsonl.gz"));
         verify(ruleSegs).extractRules(Path.of("/tmp/ext.jsonl.gz"));

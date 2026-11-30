@@ -6,16 +6,21 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import org.springframework.stereotype.Component;
 
 @Component
 public class UiSyncTask implements SyncTask {
+
+    private static final List<String> CORE_BUNDLE_ENTRIES = List.of(
+            "org/sonar/l10n/core.properties",
+            "org/sonar/l10n/authbitbucket.properties"
+    );
 
     private final ContainerBridge containerBridge;
     private final SonarApiClient sonarApiClient;
@@ -52,36 +57,50 @@ public class UiSyncTask implements SyncTask {
             containerBridge.copyFromContainer(jsPath, tmpJs);
             Map<String, String> jsMsgs = jsMessagesParser.parseMessagesBundle(Files.readString(tmpJs, StandardCharsets.UTF_8));
             Map<String, String> koApi = sonarApiClient.fetchKoMessages();
-            Set<String> coreKeys = readCorePropertyKeysFromContainer();
+            Map<String, String> coreProps = readCorePropertiesFromContainer();
 
             List<UiSourceRow> rows = new ArrayList<>();
             jsMsgs.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e -> {
                 String k = e.getKey();
-                String stype = coreKeys.contains(k) ? "UI_CORE" : "UI_FRONTEND";
+                String stype = coreProps.containsKey(k) ? "UI_CORE" : "UI_FRONTEND";
                 String cat = k.contains(".") ? k.substring(0, k.indexOf('.')) : k;
                 rows.add(new UiSourceRow(k, stype, cat, e.getValue()));
             });
+            coreProps.entrySet().stream()
+                    .filter(e -> !jsMsgs.containsKey(e.getKey()))
+                    .sorted(Map.Entry.comparingByKey())
+                    .forEach(e -> {
+                        String k = e.getKey();
+                        String cat = k.contains(".") ? k.substring(0, k.indexOf('.')) : k;
+                        rows.add(new UiSourceRow(k, "UI_CORE", cat, e.getValue()));
+                    });
             syncStore.upsertRows(rows, "UI", ctx.sonarVersion(), koApi);
         } finally {
             Files.deleteIfExists(tmpJs);
         }
     }
 
-    private Set<String> readCorePropertyKeysFromContainer() throws Exception {
+    private Map<String, String> readCorePropertiesFromContainer() throws Exception {
         String appJar = containerBridge.exec("ls /opt/sonarqube/lib/sonar-application-*.jar | head -n 1").trim();
         Path tmpJar = containerBridge.createWorkTempFile("sq-app-", ".jar");
         try {
             containerBridge.copyFromContainer(appJar, tmpJar);
             Properties p = new Properties();
             try (JarFile jf = new JarFile(tmpJar.toFile())) {
-                JarEntry entry = jf.getJarEntry("org/sonar/l10n/core.properties");
-                if (entry != null) {
-                    try (InputStream is = jf.getInputStream(entry)) {
-                        p.load(is);
+                for (String bundleEntry : CORE_BUNDLE_ENTRIES) {
+                    JarEntry entry = jf.getJarEntry(bundleEntry);
+                    if (entry != null) {
+                        try (InputStream is = jf.getInputStream(entry)) {
+                            p.load(is);
+                        }
                     }
                 }
             }
-            return p.stringPropertyNames();
+            Map<String, String> coreProps = new LinkedHashMap<>();
+            for (String key : p.stringPropertyNames()) {
+                coreProps.put(key, p.getProperty(key));
+            }
+            return coreProps;
         } finally {
             Files.deleteIfExists(tmpJar);
         }

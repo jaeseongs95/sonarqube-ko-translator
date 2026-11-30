@@ -20,8 +20,6 @@ class L10nAppPropertiesTest {
         p.setApiUrl("http://localhost:9003");
         p.setReloadIntervalMs(15_000L);
         p.setSonarContainer("sq-custom");
-        p.setOrigJarPath("/tmp/orig.jar");
-        p.setTargetJarPath("/tmp/target.jar");
         p.setSonarDbUrl("jdbc:postgresql://localhost:5433/sonarqube");
         p.setSonarDbUsername("sonaruser");
         p.setSonarDbPassword("pw");
@@ -32,8 +30,6 @@ class L10nAppPropertiesTest {
         assertEquals("http://localhost:9003", p.getApiUrl());
         assertEquals(15_000L, p.getReloadIntervalMs());
         assertEquals("sq-custom", p.getSonarContainer());
-        assertEquals("/tmp/orig.jar", p.getOrigJarPath());
-        assertEquals("/tmp/target.jar", p.getTargetJarPath());
         assertEquals("jdbc:postgresql://localhost:5433/sonarqube", p.getSonarDbUrl());
         assertEquals("sonaruser", p.getSonarDbUsername());
         assertEquals("pw", p.getSonarDbPassword());

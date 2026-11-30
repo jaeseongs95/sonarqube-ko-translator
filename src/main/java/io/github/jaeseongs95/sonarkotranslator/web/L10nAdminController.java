@@ -34,6 +34,7 @@ public class L10nAdminController {
                 "ruleNames", snap.ruleNames().size(),
                 "ruleSections", snap.ruleSections().size(),
                 "dashboards", snap.dashboards().size(),
+                "uiMessages", snap.uiMessages().size(),
                 "issueMessages", snap.issueMessages().size(),
                 "issueTemplates", snap.issueTemplates().size()
         ));

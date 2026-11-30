@@ -24,6 +24,7 @@ class IssueMessageTranslatorTest {
                 Map.of(),
                 Map.of(),
                 Map.of(),
+                Map.of(),
                 Map.of(
                         new IssueMsgKey("java:S9428", "Make this MessageDigest a local variable."),
                         "이 MessageDigest를 지역 변수로 만드세요.",

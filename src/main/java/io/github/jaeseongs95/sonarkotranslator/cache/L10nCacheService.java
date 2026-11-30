@@ -61,7 +61,7 @@ public class L10nCacheService implements L10nCacheReader, L10nCacheReloader {
                   FROM (
                       SELECT MAX(modi_dttm) AS modi_dttm FROM rule_l10n_ko WHERE status = 'TRANSLATED'
                       UNION ALL
-                      SELECT MAX(modi_dttm) AS modi_dttm FROM ui_l10n_ko WHERE source_type = 'DASHBOARD' AND status = 'TRANSLATED'
+                      SELECT MAX(modi_dttm) AS modi_dttm FROM ui_l10n_ko WHERE status = 'TRANSLATED'
                       UNION ALL
                       SELECT MAX(modi_dttm) AS modi_dttm FROM issue_msg_ko WHERE status = 'TRANSLATED'
                       UNION ALL
@@ -100,13 +100,23 @@ public class L10nCacheService implements L10nCacheReader, L10nCacheReloader {
                 .list();
 
         Map<String, String> dashboards = new HashMap<>();
+        Map<String, String> uiMessages = new HashMap<>();
         jdbc.sql("""
-                SELECT msg_key, ko_text
+                SELECT msg_key, source_type, ko_text
                   FROM ui_l10n_ko
-                 WHERE source_type = 'DASHBOARD' AND status = 'TRANSLATED' AND ko_text IS NOT NULL
+                 WHERE status = 'TRANSLATED'
+                   AND ko_text IS NOT NULL
+                   AND source_type IN ('DASHBOARD', 'UI_CORE', 'UI_FRONTEND', 'SETTING')
                 """)
                 .query((rs, _rowNum) -> {
-                    dashboards.put(rs.getString("msg_key"), rs.getString("ko_text"));
+                    String msgKey = rs.getString("msg_key");
+                    String sourceType = rs.getString("source_type");
+                    String koText = rs.getString("ko_text");
+                    if ("DASHBOARD".equals(sourceType)) {
+                        dashboards.put(msgKey, koText);
+                    } else {
+                        uiMessages.put(msgKey, koText);
+                    }
                     return null;
                 })
                 .list();
@@ -156,12 +166,13 @@ public class L10nCacheService implements L10nCacheReader, L10nCacheReloader {
                 Map.copyOf(names),
                 Map.copyOf(sections),
                 Map.copyOf(dashboards),
+                Map.copyOf(uiMessages),
                 Map.copyOf(issueMessages),
                 Map.copyOf(immutableTemplates),
                 latest
         ));
-        log.info("Loaded l10n cache: ruleNames={}, ruleSections={}, dashboards={}, issueMessages={}, issueTemplateRules={}",
-                names.size(), sections.size(), dashboards.size(), issueMessages.size(), immutableTemplates.size());
+        log.info("Loaded l10n cache: ruleNames={}, ruleSections={}, dashboards={}, uiMessages={}, issueMessages={}, issueTemplateRules={}",
+                names.size(), sections.size(), dashboards.size(), uiMessages.size(), issueMessages.size(), immutableTemplates.size());
         return true;
     }
 }

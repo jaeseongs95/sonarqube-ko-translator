@@ -38,8 +38,6 @@ sonar:
     api-url: ${SONAR_L10N_API_URL:http://127.0.0.1:9001}
     reload-interval-ms: ${SONAR_L10N_RELOAD_INTERVAL_MS:60000}
     sonar-container: ${SONAR_L10N_CONTAINER:sonarqube}
-    orig-jar-path: ${SONAR_L10N_ORIG_JAR:/opt/sonarqube/backup/sonar-l10n-ko-plugin-25.8.jar.orig}
-    target-jar-path: ${SONAR_L10N_TARGET_JAR:/var/lib/docker/volumes/sonarqube_sonarqube_extensions/_data/plugins/sonar-l10n-ko-plugin-25.8.jar}
     sonar-db-url: ${SONAR_L10N_SONAR_DB_URL:jdbc:postgresql://127.0.0.1:5433/sonarqube}
     sonar-db-username: ${SONAR_L10N_SONAR_DB_USERNAME:${SPRING_DATASOURCE_USERNAME:sonar}}
     sonar-db-password: ${SONAR_L10N_SONAR_DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:}}

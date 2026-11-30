@@ -121,6 +121,22 @@ class LocalPostgresGatewayIntegrationTest {
                     os.write(bytes);
                 }
             });
+            mockUpstream.createContext("/api/l10n/index", exchange -> {
+                String query = exchange.getRequestURI().getRawQuery();
+                if (query != null && query.contains("ts=")) {
+                    exchange.sendResponseHeaders(304, -1);
+                    exchange.close();
+                    return;
+                }
+                byte[] bytes = """
+                        {"effectiveLocale":"en","messages":{"core.ok":"OK","untranslated.key":"English only"}}
+                        """.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
+            });
             mockUpstream.start();
             mockPort = mockUpstream.getAddress().getPort();
         }
@@ -199,10 +215,14 @@ class LocalPostgresGatewayIntegrationTest {
         String dashNameKey = "dashboard.project-health.name";
         String dashDescKey = "dashboard.project-health.description";
         String settingKey = "property.sonar.scm.disabled.name";
+        String coreKey = "core.ok";
+        String frontendKey = "fe.only";
 
         insertUiRow(dashNameKey, "DASHBOARD", "Project Health");
         insertUiRow(dashDescKey, "DASHBOARD", "Overall project health metrics");
         insertUiRow(settingKey, "SETTING", "Disable the SCM Sensor");
+        insertUiRow(coreKey, "UI_CORE", "OK");
+        insertUiRow(frontendKey, "UI_FRONTEND", "Frontend");
 
         String ruleNameSrc = "Method names should comply with a naming convention";
         String ruleHtmlSrc = "<p>Use <code>camelCase</code> for methods.</p><pre><code>// Noncompliant\nint Bad_Name() { return 1; }</code></pre>";
@@ -213,7 +233,9 @@ class LocalPostgresGatewayIntegrationTest {
         objectMapper.writeValue(uiPatchPath.toFile(), Map.of(
                 dashNameKey, "프로젝트 상태",
                 dashDescKey, "전체 프로젝트 상태 지표",
-                settingKey, "SCM 센서 비활성화"
+                settingKey, "SCM 센서 비활성화",
+                coreKey, "확인",
+                frontendKey, "프론트엔드"
         ));
         uiImportService.importUi(uiPatchPath);
 
@@ -266,6 +288,7 @@ class LocalPostgresGatewayIntegrationTest {
         assertEquals(1, reloadJson.get("ruleNames").asInt());
         assertEquals(1, reloadJson.get("ruleSections").asInt());
         assertEquals(2, reloadJson.get("dashboards").asInt());
+        assertEquals(3, reloadJson.get("uiMessages").asInt());
         assertEquals(1, reloadJson.get("issueTemplates").asInt());
 
         HttpResponse<String> koRuleRes = http.send(HttpRequest.newBuilder()
@@ -316,6 +339,28 @@ class LocalPostgresGatewayIntegrationTest {
         assertEquals("규칙에 맞도록 \"Bad_Name\"의 이름을 변경하세요.",
                 issuesRoot.get("issues").get(0).get("message").asString());
 
+        HttpResponse<String> l10nKoRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/l10n/index?locale=ko-KR&ts=2099-01-01T00:00:00%2B0000"))
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, l10nKoRes.statusCode());
+        JsonNode l10nKoJson = objectMapper.readTree(l10nKoRes.body());
+        assertEquals("ko", l10nKoJson.get("effectiveLocale").asString());
+        assertEquals("확인", l10nKoJson.get("messages").get("core.ok").asString());
+        assertEquals("프론트엔드", l10nKoJson.get("messages").get("fe.only").asString());
+        assertEquals("SCM 센서 비활성화", l10nKoJson.get("messages").get(settingKey).asString());
+        assertEquals("English only", l10nKoJson.get("messages").get("untranslated.key").asString());
+
+        HttpResponse<String> l10nEnRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/l10n/index?locale=en"))
+                .header("Accept-Language", "ko-KR")
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, l10nEnRes.statusCode());
+        JsonNode l10nEnJson = objectMapper.readTree(l10nEnRes.body());
+        assertEquals("en", l10nEnJson.get("effectiveLocale").asString());
+        assertEquals("OK", l10nEnJson.get("messages").get("core.ok").asString());
+
         Path seedDir = tempDir.resolve("seed");
         seedArchiveService.exportSeed(seedDir);
         assertTrue(Files.exists(seedDir.resolve("ui_l10n_ko.jsonl.gz")));
@@ -330,7 +375,7 @@ class LocalPostgresGatewayIntegrationTest {
         Integer uiRestored = jdbc.sql("SELECT COUNT(*) FROM ui_l10n_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
         Integer ruleRestored = jdbc.sql("SELECT COUNT(*) FROM rule_l10n_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
         Integer tplRestored = jdbc.sql("SELECT COUNT(*) FROM issue_msg_template_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
-        assertEquals(3, uiRestored);
+        assertEquals(5, uiRestored);
         assertEquals(2, ruleRestored);
         assertEquals(1, tplRestored);
         assertNotNull(HtmlRuleDomService.segmentId("title", ruleNameSrc));

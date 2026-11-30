@@ -32,6 +32,15 @@ public class ResponseTransformService {
 
     public String[] supportedRoutePaths() {
         return transformers.stream()
+                .filter(ApiPayloadTransformer::requiresAcceptLanguageHeader)
+                .flatMap(t -> t.routePaths().stream())
+                .distinct()
+                .toArray(String[]::new);
+    }
+
+    public String[] localeParamRoutePaths() {
+        return transformers.stream()
+                .filter(t -> !t.requiresAcceptLanguageHeader())
                 .flatMap(t -> t.routePaths().stream())
                 .distinct()
                 .toArray(String[]::new);

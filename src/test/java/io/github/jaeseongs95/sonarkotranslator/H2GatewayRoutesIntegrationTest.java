@@ -60,6 +60,22 @@ class H2GatewayRoutesIntegrationTest {
                     os.write(b);
                 }
             });
+            mockUpstream.createContext("/api/l10n/index", ex -> {
+                String query = ex.getRequestURI().getRawQuery();
+                if (query != null && query.contains("ts=")) {
+                    ex.sendResponseHeaders(304, -1);
+                    ex.close();
+                    return;
+                }
+                byte[] b = """
+                        {"effectiveLocale":"en","messages":{"core.ok":"OK","untranslated.key":"English only"}}
+                        """.getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().set("Content-Type", "application/json");
+                ex.sendResponseHeaders(200, b.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(b);
+                }
+            });
             mockUpstream.start();
             mockPort = mockUpstream.getAddress().getPort();
         }
@@ -111,11 +127,48 @@ class H2GatewayRoutesIntegrationTest {
                 "$1개 파일에 대한 blame 정보가 누락되었습니다. 이로 인해 일부 기능이 올바르게 작동하지 않을 수 있습니다. 분석 로그를 확인하고 <a href=\"$3\" rel=\"noopener noreferrer\" target=\"_blank\">문서</a>를 참조하세요."
         ).update();
 
+        jdbc.sql("""
+                INSERT INTO ui_l10n_ko (msg_key, source_type, category, src_sha256, src_text, ko_text, status, sonar_version)
+                VALUES ('core.ok', 'UI_CORE', 'core', ?, 'OK', '확인', 'TRANSLATED', '26.11'),
+                       ('fe.only', 'UI_FRONTEND', 'fe', ?, 'Frontend', '프론트엔드', 'TRANSLATED', '26.11'),
+                       ('property.a.name', 'SETTING', 'general', ?, 'Setting A', '설정 A', 'TRANSLATED', '26.11')
+                """).params(HashUtils.sha256("OK"), HashUtils.sha256("Frontend"), HashUtils.sha256("Setting A")).update();
+
         HttpClient http = HttpClient.newHttpClient();
         HttpResponse<String> reload = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/_l10n/reload"))
                 .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, reload.statusCode());
+        assertTrue(reload.body().contains("\"uiMessages\":3"));
+
+        HttpResponse<String> l10nKo = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/l10n/index?locale=ko-KR"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, l10nKo.statusCode());
+        assertTrue(l10nKo.body().contains("\"effectiveLocale\":\"ko\""));
+        assertTrue(l10nKo.body().contains("\"core.ok\":\"확인\""));
+        assertTrue(l10nKo.body().contains("\"fe.only\":\"프론트엔드\""));
+        assertTrue(l10nKo.body().contains("\"property.a.name\":\"설정 A\""));
+        assertTrue(l10nKo.body().contains("\"untranslated.key\":\"English only\""));
+
+        HttpResponse<String> l10nKoWithTs = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/l10n/index?locale=ko-KR&ts=2099-01-01T00:00:00%2B0000"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, l10nKoWithTs.statusCode());
+        assertTrue(l10nKoWithTs.body().contains("\"effectiveLocale\":\"ko\""));
+
+        HttpResponse<String> l10nEn = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/l10n/index?locale=en"))
+                .header("Accept-Language", "ko-KR").GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, l10nEn.statusCode());
+        assertTrue(l10nEn.body().contains("\"effectiveLocale\":\"en\""));
+        assertTrue(l10nEn.body().contains("\"core.ok\":\"OK\""));
+
+        HttpResponse<String> l10nNoLocale = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/l10n/index"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, l10nNoLocale.statusCode());
+        assertTrue(l10nNoLocale.body().contains("\"effectiveLocale\":\"en\""));
 
         HttpResponse<String> ko = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/show?rule=java:S100"))

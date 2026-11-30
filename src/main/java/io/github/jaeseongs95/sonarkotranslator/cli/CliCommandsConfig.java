@@ -4,7 +4,6 @@ import io.github.jaeseongs95.sonarkotranslator.seed.IssueTranslationService;
 import io.github.jaeseongs95.sonarkotranslator.seed.RuleSegmentService;
 import io.github.jaeseongs95.sonarkotranslator.seed.SeedArchiveService;
 import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
-import io.github.jaeseongs95.sonarkotranslator.service.PluginJarBuilderService;
 import io.github.jaeseongs95.sonarkotranslator.sync.SyncService;
 import java.nio.file.Path;
 import java.util.Map;
@@ -45,12 +44,6 @@ public class CliCommandsConfig {
     CliCommand importUiCommand(UiTranslationImportService uiImportService) {
         return command("import-ui", opts ->
                 uiImportService.importUi(Path.of(CliDispatcher.requireOpt(opts, "--in"))));
-    }
-
-    @Bean
-    CliCommand buildJarCommand(PluginJarBuilderService jarBuilder) {
-        return command("build-jar", opts ->
-                jarBuilder.buildJar(opts.get("--orig-jar"), opts.get("--out-jar")));
     }
 
     @Bean

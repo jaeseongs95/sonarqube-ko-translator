@@ -167,48 +167,16 @@ class H2AnsiSqlServicesTest {
         assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM rule_l10n_ko WHERE status='TRANSLATED'", Integer.class));
         assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_template_ko WHERE status='TRANSLATED'", Integer.class));
 
-        // 2. PluginJarBuilderService coverage
-        Path origJar = tempDir.resolve("orig.jar");
-        Path targetJar = tempDir.resolve("out.jar");
-        try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(origJar))) {
-            jos.putNextEntry(new JarEntry("META-INF/"));
-            jos.closeEntry();
-            jos.putNextEntry(new JarEntry("META-INF/MANIFEST.MF"));
-            jos.write("Manifest-Version: 1.0\n".getBytes(StandardCharsets.UTF_8));
-            jos.closeEntry();
-            Properties p = new Properties();
-            p.setProperty("property.a.name", "Old A");
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            p.store(baos, "orig");
-            jos.putNextEntry(new JarEntry("org/sonar/l10n/core_ko.properties"));
-            jos.write(baos.toByteArray());
-            jos.closeEntry();
-        }
-        L10nAppProperties jarProps = new L10nAppProperties();
-        jarProps.setOrigJarPath(origJar.toString());
-        jarProps.setTargetJarPath(targetJar.toString());
-        PluginJarBuilderService jarBuilder = new PluginJarBuilderService(jarProps, jdbc);
-        jarBuilder.buildJar(null, null);
-        try (JarFile jf = new JarFile(targetJar.toFile())) {
-            Properties koCore = new Properties();
-            koCore.load(jf.getInputStream(jf.getJarEntry("org/sonar/l10n/core_ko.properties")));
-            assertEquals("확인", koCore.getProperty("core.ok"));
-            assertEquals("설정 A", koCore.getProperty("property.a.name"));
-        }
-
-        Path noCoreJar = tempDir.resolve("nocore.jar");
-        try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(noCoreJar))) {
-            jos.putNextEntry(new JarEntry("META-INF/MANIFEST.MF"));
-            jos.write("Manifest-Version: 1.0\n".getBytes(StandardCharsets.UTF_8));
-            jos.closeEntry();
-        }
-        jarBuilder.buildJar(noCoreJar.toString(), tempDir.resolve("nocore-out.jar").toString());
-
-        // 3. L10nCacheService coverage
+        // 2. L10nCacheService coverage (rules, dashboards, uiMessages, issueMessages, templates)
         L10nCacheService cache = new L10nCacheService(jdbc);
         cache.onReady();
         CacheSnapshot snap1 = cache.snapshot();
         assertEquals("규칙 1", snap1.ruleNames().get("java:S100"));
+        assertEquals("확인", snap1.uiMessages().get("core.ok"));
+        assertEquals("프론트엔드", snap1.uiMessages().get("fe.only"));
+        assertEquals("설정 A", snap1.uiMessages().get("property.a.name"));
+        assertEquals("대시보드1", snap1.dashboards().get("dashboard.d1.name"));
+        assertFalse(snap1.uiMessages().containsKey("dashboard.d1.name"));
         assertFalse(cache.reload(false));
         cache.scheduledReload();
 
@@ -256,10 +224,20 @@ class H2AnsiSqlServicesTest {
             try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(mockAppJar))) {
                 Properties cp = new Properties();
                 cp.setProperty("core.ok", "OK");
+                cp.setProperty("core.only", "Core Only");
+                cp.setProperty("property.a.name", "Setting A");
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
                 cp.store(baos, "core");
                 jos.putNextEntry(new JarEntry("org/sonar/l10n/core.properties"));
                 jos.write(baos.toByteArray());
+                jos.closeEntry();
+
+                Properties bp = new Properties();
+                bp.setProperty("property.category.security.bitbucket", "Bitbucket");
+                ByteArrayOutputStream bbaos = new ByteArrayOutputStream();
+                bp.store(bbaos, "authbitbucket");
+                jos.putNextEntry(new JarEntry("org/sonar/l10n/authbitbucket.properties"));
+                jos.write(bbaos.toByteArray());
                 jos.closeEntry();
 
                 String dashPayload = """
@@ -369,6 +347,18 @@ class H2AnsiSqlServicesTest {
             sync.syncAll("all", settingsFile.toString());
             sync.syncAll("warnings", null);
             sync.syncAll("issue-templates", null);
+            assertEquals(
+                    "UI_CORE",
+                    tpl.queryForObject("SELECT source_type FROM ui_l10n_ko WHERE msg_key = 'core.only'", String.class)
+            );
+            assertEquals(
+                    "UI_CORE",
+                    tpl.queryForObject("SELECT source_type FROM ui_l10n_ko WHERE msg_key = 'property.category.security.bitbucket'", String.class)
+            );
+            assertEquals(
+                    "SETTING",
+                    tpl.queryForObject("SELECT source_type FROM ui_l10n_ko WHERE msg_key = 'property.a.name'", String.class)
+            );
             assertEquals(
                     16,
                     tpl.queryForObject(

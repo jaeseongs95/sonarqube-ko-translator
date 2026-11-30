@@ -32,7 +32,8 @@ class ResponseTransformServiceTest {
                     new IssuesPayloadTransformer(issueTranslator),
                     new HotspotsPayloadTransformer(issueTranslator),
                     new DashboardsPayloadTransformer(mapper),
-                    new AnalysisWarningsPayloadTransformer(issueTranslator)
+                    new AnalysisWarningsPayloadTransformer(issueTranslator),
+                    new L10nIndexPayloadTransformer()
             )
     );
 
@@ -52,6 +53,7 @@ class ResponseTransformServiceTest {
                 "/api/ce/component",
                 "/api/ce/activity"
         );
+        assertThat(service.localeParamRoutePaths()).containsExactly("/api/l10n/index");
     }
 
     @Test
@@ -122,6 +124,7 @@ class ResponseTransformServiceTest {
                         new SectionKey("java:S100", "how_to_fix", ""), "<p>권고</p>"
                 ),
                 Map.of("dashboard.sec.name", "보안"),
+                Map.of(),
                 Map.of(
                         new IssueMsgKey("java:S100", "Make this MessageDigest a local variable."),
                         "이 MessageDigest를 지역 변수로 만드세요.",
@@ -277,6 +280,7 @@ class ResponseTransformServiceTest {
                 Map.of(),
                 Map.of(),
                 Map.of(),
+                Map.of(),
                 Map.of(
                         AnalysisWarningsPayloadTransformer.WARNING_RULE_KEY,
                         List.of(
@@ -345,5 +349,37 @@ class ResponseTransformServiceTest {
 
         assertThat(service.transformNode("/api/ce/analysis_status", mapper.readTree("[]"), snap)).isFalse();
         assertThat(service.transformNode("/api/ce/task", mapper.readTree("{\"task\":{\"warnings\":[\"Unmatched\"]}}"), snap)).isFalse();
+    }
+
+    @Test
+    void transformsL10nIndexPayloadAndRespectsFailOpen() throws Exception {
+        CacheSnapshot uiOnlySnap = new CacheSnapshot(
+                Map.of(),
+                Map.of(),
+                Map.of(),
+                Map.of(
+                        "core.ok", "확인",
+                        "fe.only", "프론트엔드",
+                        "property.a.name", "설정 A"
+                ),
+                Map.of(),
+                Map.of(),
+                OffsetDateTime.now()
+        );
+        assertThat(uiOnlySnap.isEmpty()).isFalse();
+
+        JsonNode l10nRoot = mapper.readTree("""
+                {"effectiveLocale":"en","messages":{"core.ok":"OK","untranslated.key":"English only"}}""");
+        assertThat(service.transformNode("/api/l10n/index", l10nRoot, uiOnlySnap)).isTrue();
+        assertThat(l10nRoot.path("effectiveLocale").asString()).isEqualTo("ko");
+        assertThat(l10nRoot.path("messages").path("core.ok").asString()).isEqualTo("확인");
+        assertThat(l10nRoot.path("messages").path("fe.only").asString()).isEqualTo("프론트엔드");
+        assertThat(l10nRoot.path("messages").path("property.a.name").asString()).isEqualTo("설정 A");
+        assertThat(l10nRoot.path("messages").path("untranslated.key").asString()).isEqualTo("English only");
+
+        assertThat(service.transformNode("/api/l10n/index", l10nRoot, CacheSnapshot.EMPTY)).isFalse();
+        assertThat(service.transformNode("/api/l10n/index", mapper.readTree("[]"), uiOnlySnap)).isFalse();
+        assertThat(service.transformNode("/api/l10n/index", mapper.readTree("{\"effectiveLocale\":\"en\"}"), uiOnlySnap)).isFalse();
+        assertThat(service.transformNode("/api/l10n/index", mapper.readTree("{\"messages\":[]}"), uiOnlySnap)).isFalse();
     }
 }

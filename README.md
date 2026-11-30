@@ -2,7 +2,7 @@
 
 **SonarQube Community Build 26.11.0** 환경을 위한 완전 오프라인 한국어 로컬라이징 팩 및 **Spring Cloud Gateway WebMVC** 기반 리버스 프록시입니다.
 
-외부 런타임 번역 API 호출 없이 사전 번역된 PostgreSQL 시드(`seed/*.jsonl.gz`)와 확장 한국어 플러그인 JAR(`dist/sonar-l10n-ko-plugin-25.8-ko-extended.jar`)만으로 UI·설정·대시보드·코딩 규칙 설명·`<pre><code>` 코드 주석·이슈/보안 핫스팟 메시지까지 한국어로 제공합니다.
+외부 런타임 번역 API 호출이나 별도의 한국어 플러그인 JAR 설치 없이 사전 번역된 PostgreSQL 시드(`seed/*.jsonl.gz`)와 **Spring Cloud Gateway WebMVC** 리버스 프록시만으로 UI(`/api/l10n/index`)·설정·대시보드·코딩 규칙 설명·`<pre><code>` 코드 주석·이슈/보안 핫스팟 메시지·분석 경고까지 한국어로 제공합니다.
 
 ---
 
@@ -13,7 +13,9 @@
   - **Jsoup 1.24.1**: 코딩 규칙 HTML5 DOM 트리 순회 및 `<code>` / `<a>` / `<pre>` 태그 안전 보존
   - **RSyntaxTextArea 4.0.2**: 21개 언어별 코드 블록 주석 토큰 분석 (`// 비준수`, `// 준수` 등 주석 한국어화)
   - **Mozilla Rhino 1.9.2**: SonarQube 프론트엔드 JS 번들 메시지 객체 AST 추출
-  - **JDK `java.lang.classfile` / `java.util.Properties` / `java.util.jar`**: 분석기 바이트코드 이슈 템플릿 추출, 한국어 플러그인 JAR 생성 및 `0644` 권한 설정
+  - **JDK `java.lang.classfile` / `java.util.Properties` / `java.util.jar`**: 분석기 바이트코드 이슈·분석 경고 템플릿 추출 및 코어 번들(`core.properties`) 키 동기화
+- **플러그인 비의존 UI/설정 한국어화 (`/api/l10n/index`)**:
+  - `sonar-l10n-ko-plugin` 등 별도 SonarQube 플러그인 없이 프록시가 `GET /api/l10n/index?locale=ko*` 응답을 가로채 `effectiveLocale`을 `"ko"`로 전환하고 `ui_l10n_ko` 캐시를 병합합니다(상용 버전 등 추가 번들은 업스트림 원문을 유지하며, `?locale=en` 요청은 원문 그대로 통과).
 - **2계층(Tier 1 + Tier 2) 이슈·보안 핫스팟 메시지 번역**:
   - **Tier 1 (`issue_msg_ko`)**: 현재 인스턴스 이슈/핫스팟 원문 정밀 매칭 (`(rule_key, src_sha256)`)
   - **Tier 2 (`issue_msg_template_ko`)**: 13개 분석기 플러그인 바이트코드에서 추출한 범용 이슈 템플릿(2,777건)과 SonarQube 코어/스캐너 분석 경고 템플릿(158건) 사전(`seed/issue_msg_template_ko.jsonl.gz`, `$1..$N` 동적 인자 치환 + `messageFormattings` 오프셋 재계산)으로 신규/업데이트 프로젝트 이슈·플로우(`flows[].locations[].msg`)·CE/스캐너 분석 경고(`/api/ce/analysis_status`, `/api/ce/task`, `/api/ce/component`, `/api/ce/activity`)까지 즉시 대응
@@ -31,7 +33,7 @@
 
 | 구분 | 항목 수 | 제공 방식 |
 |---|---:|---|
-| UI 핵심·프론트엔드 메시지 + 설정 + 내장 대시보드 | 9,070건 (`UI_CORE` 4,770, `UI_FRONTEND` 3,889, `SETTING` 394, `DASHBOARD` 17) | 확장 플러그인 JAR + 게이트웨이 |
+| UI 핵심·프론트엔드 메시지 + 설정 + 내장 대시보드 | 9,392건 (`UI_CORE` 5,091, `UI_FRONTEND` 3,890, `SETTING` 394, `DASHBOARD` 17) | PostgreSQL + 게이트웨이 오프라인 치환 |
 | 전체 21개 언어 코딩 규칙 (제목 + HTML 설명 + 코드 주석) | 30,840건 (11,895개 규칙) | PostgreSQL + 게이트웨이 오프라인 치환 |
 | 분석기 이슈·보안 핫스팟·분석 경고 템플릿 사전 | 2,935건 (이슈 규칙 1,834개 2,777건 + 분석 경고 158건) | PostgreSQL + 게이트웨이 오프라인 치환 |
 
@@ -42,16 +44,8 @@
 ### 1. 사전 준비
 - Java 25 (Temurin 25 LTS 권장)
 - PostgreSQL (SonarQube용 DB 및 `sonar_l10n_ko` DB)
-- 기존 `sonar-l10n-ko-plugin-25.8.jar` 또는 본 저장소의 `dist/sonar-l10n-ko-plugin-25.8-ko-extended.jar`
 
-### 2. 확장 플러그인 JAR 설치 (UI·설정 즉시 한국어화)
-```bash
-cp dist/sonar-l10n-ko-plugin-25.8-ko-extended.jar \
-   /opt/sonarqube/extensions/plugins/sonar-l10n-ko-plugin-25.8.jar
-chmod 644 /opt/sonarqube/extensions/plugins/sonar-l10n-ko-plugin-25.8.jar
-```
-
-### 3. 게이트웨이 빌드 및 시드 적재 (코딩 규칙·주석·대시보드 한국어화)
+### 2. 게이트웨이 빌드 및 시드 적재 (UI·설정·코딩 규칙·주석·대시보드·이슈 한국어화)
 ```bash
 ./gradlew bootJar
 
@@ -62,12 +56,14 @@ set -a && source /opt/sonarqube-l10n/.env && set +a
 java -Xmx512m -jar build/libs/sonarqube-ko-translator-1.2.0.jar import-seed --seed-dir ./seed
 ```
 
-### 4. 프록시 실행 및 systemd 등록
+### 3. 프록시 실행 및 systemd 등록
 ```bash
 sudo cp systemd/sonarqube-l10n-proxy.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now sonarqube-l10n-proxy.service
 ```
+
+> 기존에 `sonar-l10n-ko-plugin-25.8.jar`를 설치해 사용 중이었다면 플러그인 디렉터리에서 삭제하고 SonarQube를 재시작해도 프록시 단독으로 한국어 UI가 정상 동작합니다.
 
 ---
 
@@ -82,7 +78,6 @@ sudo systemctl enable --now sonarqube-l10n-proxy.service
 | `reconstruct-rules --in <path.json[.gz]>` | 번역 세그먼트를 DOM·코드 주석 구조로 조립해 `rule_l10n_ko`에 일괄 반영 |
 | `extract-issues --out <path.jsonl.gz>` | 미번역 이슈 메시지(`issue_msg_ko`) 및 분석기 템플릿(`issue_msg_template_ko`) 추출 |
 | `import-issues --in <path.json[.gz]>` | 번역된 이슈 메시지(`issue:*`) 및 `$1..$N` 템플릿(`tpl:*`)을 일괄 반영 |
-| `build-jar` | 원본 `sonar-l10n-ko-plugin` JAR에 번역 키를 병합해 확장 JAR 생성 |
 | `export-seed --out-dir <dir>` | `TRANSLATED` 상태 데이터를 `ui_l10n_ko.jsonl.gz`, `rule_l10n_ko.jsonl.gz`, `issue_msg_template_ko.jsonl.gz`로 내보내기 |
 | `import-seed --seed-dir <dir>` | ANSI SQL `MERGE INTO`로 시드 덤프를 PostgreSQL에 일괄 적재 |
 

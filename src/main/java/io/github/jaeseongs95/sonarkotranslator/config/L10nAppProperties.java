@@ -9,8 +9,6 @@ public class L10nAppProperties {
     private String apiUrl = "http://127.0.0.1:9001";
     private long reloadIntervalMs = 60_000L;
     private String sonarContainer = "sonarqube";
-    private String origJarPath = "/opt/sonarqube/backup/sonar-l10n-ko-plugin-25.8.jar.orig";
-    private String targetJarPath = "/var/lib/docker/volumes/sonarqube_sonarqube_extensions/_data/plugins/sonar-l10n-ko-plugin-25.8.jar";
     private String sonarDbUrl = "jdbc:postgresql://127.0.0.1:5433/sonarqube";
     private String sonarDbUsername = "sonar";
     private String sonarDbPassword = "";
@@ -47,22 +45,6 @@ public class L10nAppProperties {
 
     public void setSonarContainer(String sonarContainer) {
         this.sonarContainer = sonarContainer;
-    }
-
-    public String getOrigJarPath() {
-        return origJarPath;
-    }
-
-    public void setOrigJarPath(String origJarPath) {
-        this.origJarPath = origJarPath;
-    }
-
-    public String getTargetJarPath() {
-        return targetJarPath;
-    }
-
-    public void setTargetJarPath(String targetJarPath) {
-        this.targetJarPath = targetJarPath;
     }
 
     public String getSonarDbUrl() {

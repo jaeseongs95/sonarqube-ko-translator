@@ -8,6 +8,10 @@ public interface ApiPayloadTransformer {
 
     List<String> routePaths();
 
+    default boolean requiresAcceptLanguageHeader() {
+        return true;
+    }
+
     boolean supports(String path);
 
     boolean transform(JsonNode root, CacheSnapshot snap);
