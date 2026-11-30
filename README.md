@@ -164,6 +164,7 @@ curl -X POST http://127.0.0.1:9000/_l10n/reload
 - Operates completely offline at runtime with zero outbound API calls or external telemetry.
 - Uses a fail-open pipeline so non-Korean requests and unmatched payloads pass through from upstream SonarQube unmodified.
 - Keep database credentials in a mode-`600` `.env` file; optional `sync` operations only perform read-only queries against the SonarQube database.
+- See [SECURITY.md](SECURITY.md) for vulnerability reporting and supported versions.
 
 ## Documentation
 
@@ -180,6 +181,7 @@ curl -X POST http://127.0.0.1:9000/_l10n/reload
 | [Architecture Overview](docs/architecture/overview.md) | Request pipelines, atomic cache, trust boundaries, and ADRs |
 | [.env.example](.env.example) | Sample environment configuration for runtime and `sync` CLI options |
 | [systemd/sonarqube-l10n-proxy.service](systemd/sonarqube-l10n-proxy.service) | Reference `systemd` unit file for running the proxy daemon |
+| [SECURITY.md](SECURITY.md) | Security policy, supported versions, and private vulnerability reporting |
 | [GitHub Releases](https://github.com/jaeseongs95/sonarqube-ko-translator/releases) | Release binaries, seed packs, checksums, and upgrade notes |
 | [LICENSE](LICENSE) | MIT license terms |
 

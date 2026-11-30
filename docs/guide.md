@@ -24,3 +24,4 @@ This documentation follows the Diátaxis framework so every page serves one purp
 
 - [Architecture and Trust Boundaries](architecture/overview.md) — Request routing, UI overlay, DOM/comment pipeline, three-tier issue translation, atomic caching, and security boundaries.
 - [Architecture Decision Records](architecture/decisions/README.md) — Immutable design decisions covering plugin removal, template-based translation, and ANSI SQL compliance.
+- [Security Policy](../SECURITY.md) — Supported release lines, coordinated disclosure timeline, and private vulnerability reporting.
