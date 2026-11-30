@@ -20,7 +20,21 @@ import org.springframework.stereotype.Component;
 @Component
 public class RSyntaxCodeCommentProcessor implements CodeCommentProcessor {
 
+    private record DelimiterSpec(String open, String close) {
+    }
+
     private static final Pattern ASCII_WORD = Pattern.compile("[A-Za-z]{2,}");
+    private static final List<DelimiterSpec> COMMENT_DELIMITERS = List.of(
+            new DelimiterSpec("<!--", "-->"),
+            new DelimiterSpec("/**", "*/"),
+            new DelimiterSpec("/*", "*/"),
+            new DelimiterSpec("///", null),
+            new DelimiterSpec("//", null),
+            new DelimiterSpec("--", null),
+            new DelimiterSpec("#", null),
+            new DelimiterSpec("*", "*/")
+    );
+    private static final List<String> TRAILING_CLOSES = List.of("*/", "-->");
 
     @Override
     public String mapSyntaxStyle(String language) {
@@ -168,52 +182,27 @@ public class RSyntaxCodeCommentProcessor implements CodeCommentProcessor {
         String body = raw;
         String suffix = "";
 
-        if (raw.startsWith("<!--")) {
-            prefix = "<!--";
-            body = raw.substring(4);
-            if (body.endsWith("-->")) {
-                body = body.substring(0, body.length() - 3);
-                suffix = "-->";
+        boolean matchedOpen = false;
+        for (DelimiterSpec spec : COMMENT_DELIMITERS) {
+            if (raw.startsWith(spec.open())) {
+                prefix = spec.open();
+                body = raw.substring(spec.open().length());
+                if (spec.close() != null && body.endsWith(spec.close())) {
+                    body = body.substring(0, body.length() - spec.close().length());
+                    suffix = spec.close();
+                }
+                matchedOpen = true;
+                break;
             }
-        } else if (raw.startsWith("/**")) {
-            prefix = "/**";
-            body = raw.substring(3);
-            if (body.endsWith("*/")) {
-                body = body.substring(0, body.length() - 2);
-                suffix = "*/";
+        }
+        if (!matchedOpen) {
+            for (String close : TRAILING_CLOSES) {
+                if (raw.endsWith(close)) {
+                    body = raw.substring(0, raw.length() - close.length());
+                    suffix = close;
+                    break;
+                }
             }
-        } else if (raw.startsWith("/*")) {
-            prefix = "/*";
-            body = raw.substring(2);
-            if (body.endsWith("*/")) {
-                body = body.substring(0, body.length() - 2);
-                suffix = "*/";
-            }
-        } else if (raw.startsWith("///")) {
-            prefix = "///";
-            body = raw.substring(3);
-        } else if (raw.startsWith("//")) {
-            prefix = "//";
-            body = raw.substring(2);
-        } else if (raw.startsWith("--")) {
-            prefix = "--";
-            body = raw.substring(2);
-        } else if (raw.startsWith("#")) {
-            prefix = "#";
-            body = raw.substring(1);
-        } else if (raw.startsWith("*")) {
-            prefix = "*";
-            body = raw.substring(1);
-            if (body.endsWith("*/")) {
-                body = body.substring(0, body.length() - 2);
-                suffix = "*/";
-            }
-        } else if (raw.endsWith("*/")) {
-            body = raw.substring(0, raw.length() - 2);
-            suffix = "*/";
-        } else if (raw.endsWith("-->")) {
-            body = raw.substring(0, raw.length() - 3);
-            suffix = "-->";
         }
 
         int lead = 0;

@@ -13,10 +13,9 @@ import io.github.jaeseongs95.sonarkotranslator.cache.CacheSnapshot;
 import io.github.jaeseongs95.sonarkotranslator.cache.L10nCacheService;
 import io.github.jaeseongs95.sonarkotranslator.config.L10nAppProperties;
 import io.github.jaeseongs95.sonarkotranslator.dom.HtmlRuleDomService;
-import io.github.jaeseongs95.sonarkotranslator.seed.RuleSeedDataset;
 import io.github.jaeseongs95.sonarkotranslator.seed.RuleSegmentService;
 import io.github.jaeseongs95.sonarkotranslator.seed.SeedArchiveService;
-import io.github.jaeseongs95.sonarkotranslator.seed.UiSeedDataset;
+import io.github.jaeseongs95.sonarkotranslator.seed.SeedDatasetsConfig;
 import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
 import io.github.jaeseongs95.sonarkotranslator.sync.ContainerBridge;
 import io.github.jaeseongs95.sonarkotranslator.sync.DashboardsSyncTask;
@@ -86,9 +85,10 @@ class H2AnsiSqlServicesTest {
         // 1. Seed & segment services coverage
         UiTranslationImportService uiImportService = new UiTranslationImportService(jdbc, mapper);
         RuleSegmentService ruleSegmentService = new RuleSegmentService(jdbc, tpl, mapper, domService);
+        SeedDatasetsConfig datasetsConfig = new SeedDatasetsConfig();
         SeedArchiveService seedArchiveService = new SeedArchiveService(List.of(
-                new RuleSeedDataset(jdbc, mapper),
-                new UiSeedDataset(jdbc, mapper)
+                datasetsConfig.ruleSeedDataset(jdbc, mapper),
+                datasetsConfig.uiSeedDataset(jdbc, mapper)
         ));
 
         tpl.update("""

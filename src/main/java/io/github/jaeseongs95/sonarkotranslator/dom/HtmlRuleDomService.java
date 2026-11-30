@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -77,45 +78,24 @@ public class HtmlRuleDomService {
         if (html == null || html.isBlank() || !ASCII_WORD.matcher(html).find()) {
             return List.of();
         }
-        Document doc = Jsoup.parseBodyFragment(html);
-        doc.outputSettings().prettyPrint(false);
-        Element root = doc.body();
-
-        Set<Node> handledNodes = Collections.newSetFromMap(new IdentityHashMap<>());
-
-        for (Element el : root.getAllElements()) {
-            if (el == root) {
-                continue;
-            }
-            if ("pre".equals(el.tagName())) {
-                Element codeHolder = unwrapSingleCode(el);
-                String codeText = codeHolder.wholeText();
-                for (LineCommentSpan span : commentProcessor.extractCommentSpans(codeText, language)) {
-                    String id = segmentId("comment", span.body());
-                    collected.putIfAbsent(id, new SegmentItem(id, "comment", span.body()));
-                }
-                markSubtreeHandled(el, handledNodes);
-                continue;
-            }
-            if (isSimpleInlineBlock(el) && !hasProtectedAncestor(el)) {
-                SerializedBlock sb = serializeBlock(el);
-                if (hasTranslatableText(sb.serializedText())) {
+        parseAndVisit(
+                html,
+                codeHolder -> {
+                    for (LineCommentSpan span : commentProcessor.extractCommentSpans(codeHolder.wholeText(), language)) {
+                        String id = segmentId("comment", span.body());
+                        collected.putIfAbsent(id, new SegmentItem(id, "comment", span.body()));
+                    }
+                },
+                (_el, sb) -> {
                     String id = segmentId("body", sb.serializedText());
                     collected.putIfAbsent(id, new SegmentItem(id, "body", sb.serializedText()));
+                },
+                tn -> {
+                    String trimmed = tn.getWholeText().trim();
+                    String id = segmentId("body", trimmed);
+                    collected.putIfAbsent(id, new SegmentItem(id, "body", trimmed));
                 }
-                markSubtreeHandled(el, handledNodes);
-            }
-        }
-
-        collectLooseTextNodes(root, handledNodes, node -> {
-            String t = node.getWholeText();
-            if (ASCII_WORD.matcher(t).find()) {
-                String trimmed = t.trim();
-                String id = segmentId("body", trimmed);
-                collected.putIfAbsent(id, new SegmentItem(id, "body", trimmed));
-            }
-        });
-
+        );
         return new ArrayList<>(collected.values());
     }
 
@@ -123,30 +103,17 @@ public class HtmlRuleDomService {
         if (html == null || html.isBlank() || koById == null || koById.isEmpty()) {
             return html;
         }
-        Document doc = Jsoup.parseBodyFragment(html);
-        doc.outputSettings().prettyPrint(false);
-        Element root = doc.body();
-        Set<Node> handledNodes = Collections.newSetFromMap(new IdentityHashMap<>());
-
-        for (Element el : root.getAllElements()) {
-            if (el == root) {
-                continue;
-            }
-            if ("pre".equals(el.tagName())) {
-                Element codeHolder = unwrapSingleCode(el);
-                String codeText = codeHolder.wholeText();
-                String updatedCode = commentProcessor.replaceComments(codeText, language, koById);
-                if (!updatedCode.equals(codeText)) {
-                    codeHolder.text(updatedCode);
-                }
-                markSubtreeHandled(el, handledNodes);
-                continue;
-            }
-            if (isSimpleInlineBlock(el) && !hasProtectedAncestor(el)) {
-                SerializedBlock sb = serializeBlock(el);
-                if (hasTranslatableText(sb.serializedText())) {
-                    String id = segmentId("body", sb.serializedText());
-                    String ko = koById.get(id);
+        Element root = parseAndVisit(
+                html,
+                codeHolder -> {
+                    String codeText = codeHolder.wholeText();
+                    String updatedCode = commentProcessor.replaceComments(codeText, language, koById);
+                    if (!updatedCode.equals(codeText)) {
+                        codeHolder.text(updatedCode);
+                    }
+                },
+                (el, sb) -> {
+                    String ko = koById.get(segmentId("body", sb.serializedText()));
                     if (ko != null && !ko.isBlank()) {
                         String restoredInner = restoreBlockHtml(ko, sb);
                         if (restoredInner != null) {
@@ -155,6 +122,50 @@ public class HtmlRuleDomService {
                             translateDirectTextNodes(el, koById);
                         }
                     }
+                },
+                tn -> {
+                    String orig = tn.getWholeText();
+                    String ko = koById.get(segmentId("body", orig.trim()));
+                    if (ko != null && !ko.isBlank()) {
+                        int leadEnd = 0;
+                        while (leadEnd < orig.length() && Character.isWhitespace(orig.charAt(leadEnd))) {
+                            leadEnd++;
+                        }
+                        int trailStart = orig.length();
+                        while (trailStart > leadEnd && Character.isWhitespace(orig.charAt(trailStart - 1))) {
+                            trailStart--;
+                        }
+                        tn.text(orig.substring(0, leadEnd) + ko.strip() + orig.substring(trailStart));
+                    }
+                }
+        );
+        return root.html();
+    }
+
+    private static Element parseAndVisit(
+            String html,
+            Consumer<Element> preVisitor,
+            BiConsumer<Element, SerializedBlock> blockVisitor,
+            Consumer<TextNode> looseTextVisitor
+    ) {
+        Document doc = Jsoup.parseBodyFragment(html);
+        doc.outputSettings().prettyPrint(false);
+        Element root = doc.body();
+        Set<Node> handledNodes = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        for (Element el : root.getAllElements()) {
+            if (el == root) {
+                continue;
+            }
+            if ("pre".equals(el.tagName())) {
+                preVisitor.accept(unwrapSingleCode(el));
+                markSubtreeHandled(el, handledNodes);
+                continue;
+            }
+            if (isSimpleInlineBlock(el) && !hasProtectedAncestor(el)) {
+                SerializedBlock sb = serializeBlock(el);
+                if (hasTranslatableText(sb.serializedText())) {
+                    blockVisitor.accept(el, sb);
                 }
                 markSubtreeHandled(el, handledNodes);
             }
@@ -163,25 +174,11 @@ public class HtmlRuleDomService {
         List<TextNode> looseNodes = new ArrayList<>();
         collectLooseTextNodes(root, handledNodes, looseNodes::add);
         for (TextNode tn : looseNodes) {
-            String orig = tn.getWholeText();
-            if (!ASCII_WORD.matcher(orig).find()) {
-                continue;
-            }
-            String ko = koById.get(segmentId("body", orig.trim()));
-            if (ko != null && !ko.isBlank()) {
-                int leadEnd = 0;
-                while (leadEnd < orig.length() && Character.isWhitespace(orig.charAt(leadEnd))) {
-                    leadEnd++;
-                }
-                int trailStart = orig.length();
-                while (trailStart > leadEnd && Character.isWhitespace(orig.charAt(trailStart - 1))) {
-                    trailStart--;
-                }
-                tn.text(orig.substring(0, leadEnd) + ko.strip() + orig.substring(trailStart));
+            if (ASCII_WORD.matcher(tn.getWholeText()).find()) {
+                looseTextVisitor.accept(tn);
             }
         }
-
-        return root.html();
+        return root;
     }
 
     private static Element unwrapSingleCode(Element pre) {
