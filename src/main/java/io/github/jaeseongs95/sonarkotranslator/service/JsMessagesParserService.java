@@ -29,7 +29,7 @@ public class JsMessagesParserService {
             cx.setInterpretedMode(true);
             Scriptable scope = cx.initSafeStandardObjects();
             // Strip any ES module `export{...}` statement at the end before evaluating in Rhino script mode
-            String scriptable = tail.replaceAll("export\\s*\\{[^}]*\\}\\s*;?\\s*$", "");
+            String scriptable = stripTrailingExport(tail);
             cx.evaluateString(scope, scriptable, "messages.js", 1, null);
             Object obj = scope.get("e", scope);
             if (!(obj instanceof Scriptable mapObj)) {
@@ -45,5 +45,31 @@ public class JsMessagesParserService {
             }
             return result;
         }
+    }
+
+    private static String stripTrailingExport(String tail) {
+        int end = tail.length();
+        while (end > 0 && Character.isWhitespace(tail.charAt(end - 1))) {
+            end--;
+        }
+        if (end > 0 && tail.charAt(end - 1) == ';') {
+            end--;
+            while (end > 0 && Character.isWhitespace(tail.charAt(end - 1))) {
+                end--;
+            }
+        }
+        if (end > 0 && tail.charAt(end - 1) == '}') {
+            int open = tail.lastIndexOf('{', end - 1);
+            if (open > 0) {
+                int prefixEnd = open;
+                while (prefixEnd > 0 && Character.isWhitespace(tail.charAt(prefixEnd - 1))) {
+                    prefixEnd--;
+                }
+                if (prefixEnd >= 6 && tail.regionMatches(prefixEnd - 6, "export", 0, 6)) {
+                    return tail.substring(0, prefixEnd - 6);
+                }
+            }
+        }
+        return tail;
     }
 }

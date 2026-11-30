@@ -122,7 +122,7 @@ public class PluginJarBuilderService {
 
             Files.move(tmpOut, outJar, StandardCopyOption.REPLACE_EXISTING);
             try {
-                Files.setPosixFilePermissions(outJar, PosixFilePermissions.fromString("rw-r--r--"));
+                Files.setPosixFilePermissions(outJar, PosixFilePermissions.fromString("rw-r-----"));
             } catch (UnsupportedOperationException ignored) {
                 // Non-POSIX filesystems (Windows) ignore POSIX permissions
             }

@@ -42,7 +42,7 @@ public class SeedService {
         this.domService = domService;
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void importUi(Path inputJson) throws Exception {
         JsonNode root = readJsonAny(inputJson);
         int count = 0;
@@ -133,7 +133,7 @@ public class SeedService {
                 uniqueSegments.size(), titles, bodies, comments, byHash.size(), Files.size(outJsonlGz));
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void reconstructRules(Path translatedJsonGz) throws Exception {
         JsonNode root = readJsonAny(translatedJsonGz);
         Map<String, String> koById = new HashMap<>();
@@ -271,7 +271,7 @@ public class SeedService {
                 uiCount, Files.size(uiPath), ruleCount, Files.size(rulePath));
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void importSeed(Path seedDir) throws Exception {
         Path uiPath = seedDir.resolve("ui_l10n_ko.jsonl.gz");
         int uiCnt = 0;

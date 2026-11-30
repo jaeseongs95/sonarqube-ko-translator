@@ -43,6 +43,8 @@ sonar:
     sonar-db-url: ${SONAR_L10N_SONAR_DB_URL:jdbc:postgresql://127.0.0.1:5433/sonarqube}
     sonar-db-username: ${SONAR_L10N_SONAR_DB_USERNAME:${SPRING_DATASOURCE_USERNAME:sonar}}
     sonar-db-password: ${SONAR_L10N_SONAR_DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:}}
+    work-dir: ${SONAR_L10N_WORK_DIR:/opt/sonarqube-l10n/work}
+    docker-bin: ${SONAR_L10N_DOCKER_BIN:/usr/bin/docker}
 
 logging:
   level:

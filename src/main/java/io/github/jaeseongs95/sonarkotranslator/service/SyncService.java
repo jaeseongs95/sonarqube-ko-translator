@@ -91,7 +91,7 @@ public class SyncService {
 
     private void syncUi(String version) throws Exception {
         String jsPath = dockerExec("ls /opt/sonarqube/web/js/messages-*.js | head -n 1").trim();
-        Path tmpJs = Files.createTempFile("sq-messages-", ".js");
+        Path tmpJs = createWorkTempFile("sq-messages-", ".js");
         try {
             dockerCp(jsPath, tmpJs);
             Map<String, String> jsMsgs = jsMessagesParser.parseMessagesBundle(Files.readString(tmpJs, StandardCharsets.UTF_8));
@@ -113,7 +113,7 @@ public class SyncService {
 
     private Set<String> readCorePropertyKeysFromContainer() throws Exception {
         String appJar = dockerExec("ls /opt/sonarqube/lib/sonar-application-*.jar | head -n 1").trim();
-        Path tmpJar = Files.createTempFile("sq-app-", ".jar");
+        Path tmpJar = createWorkTempFile("sq-app-", ".jar");
         try {
             dockerCp(appJar, tmpJar);
             Properties p = new Properties();
@@ -164,7 +164,7 @@ public class SyncService {
 
     private void syncDashboards(String version) throws Exception {
         String appJar = dockerExec("ls /opt/sonarqube/lib/sonar-application-*.jar | head -n 1").trim();
-        Path tmpJar = Files.createTempFile("sq-dash-", ".jar");
+        Path tmpJar = createWorkTempFile("sq-dash-", ".jar");
         List<UiSourceRow> rows = new ArrayList<>();
         try {
             dockerCp(appJar, tmpJar);
@@ -217,12 +217,9 @@ public class SyncService {
         for (UiSourceRow r : rows) {
             types.add(r.sourceType());
         }
-        String placeholders = String.join(",", types.stream().map(_t -> "?").toList());
-        List<Object> params = new ArrayList<>(types);
-
         Map<String, String[]> existing = new HashMap<>();
-        jdbc.sql("SELECT msg_key, src_sha256, status FROM ui_l10n_ko WHERE source_type IN (" + placeholders + ")")
-                .params(params)
+        jdbc.sql("SELECT msg_key, src_sha256, status FROM ui_l10n_ko WHERE source_type IN (:types)")
+                .param("types", types)
                 .query((rs, _i) -> {
                     existing.put(rs.getString("msg_key"), new String[]{rs.getString("src_sha256"), rs.getString("status")});
                     return null;
@@ -404,8 +401,22 @@ public class SyncService {
         System.out.printf("[SYNC RULES] inserted=%d updated=%d unchanged=%d deprecated=%d%n", inserted, updated, unchanged, deprecated);
     }
 
+    private Path createWorkTempFile(String prefix, String suffix) throws IOException {
+        Path workDir = Path.of(props.getWorkDir());
+        Files.createDirectories(workDir);
+        return Files.createTempFile(workDir, prefix, suffix);
+    }
+
+    private String resolveDockerBin() {
+        Path p = Path.of(props.getDockerBin());
+        if (!p.isAbsolute()) {
+            throw new IllegalArgumentException("docker-bin must be an absolute path: " + p);
+        }
+        return p.normalize().toString();
+    }
+
     private String dockerExec(String shellCmd) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder("docker", "exec", props.getSonarContainer(), "sh", "-c", shellCmd)
+        Process p = new ProcessBuilder(resolveDockerBin(), "exec", props.getSonarContainer(), "sh", "-c", shellCmd)
                 .redirectErrorStream(true)
                 .start();
         String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -416,7 +427,7 @@ public class SyncService {
     }
 
     private void dockerCp(String containerPath, Path dest) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder("docker", "cp", props.getSonarContainer() + ":" + containerPath, dest.toString())
+        Process p = new ProcessBuilder(resolveDockerBin(), "cp", props.getSonarContainer() + ":" + containerPath, dest.toString())
                 .redirectErrorStream(true)
                 .start();
         String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);

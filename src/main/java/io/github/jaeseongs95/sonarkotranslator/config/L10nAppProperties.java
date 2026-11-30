@@ -14,6 +14,8 @@ public class L10nAppProperties {
     private String sonarDbUrl = "jdbc:postgresql://127.0.0.1:5433/sonarqube";
     private String sonarDbUsername = "sonar";
     private String sonarDbPassword = "";
+    private String workDir = "/opt/sonarqube-l10n/work";
+    private String dockerBin = "/usr/bin/docker";
 
     public String getUpstreamUrl() {
         return upstreamUrl;
@@ -85,5 +87,21 @@ public class L10nAppProperties {
 
     public void setSonarDbPassword(String sonarDbPassword) {
         this.sonarDbPassword = sonarDbPassword;
+    }
+
+    public String getWorkDir() {
+        return workDir;
+    }
+
+    public void setWorkDir(String workDir) {
+        this.workDir = workDir;
+    }
+
+    public String getDockerBin() {
+        return dockerBin;
+    }
+
+    public void setDockerBin(String dockerBin) {
+        this.dockerBin = dockerBin;
     }
 }
