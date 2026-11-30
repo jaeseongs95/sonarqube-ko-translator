@@ -10,6 +10,11 @@ import tools.jackson.databind.node.ObjectNode;
 @Component
 public class UiSeedDataset implements SeedDataset {
 
+    private static final List<String> COLUMNS = List.of(
+            "msg_key", "source_type", "category", "src_sha256",
+            "src_text", "ko_text", "status", "sonar_version", "rgsn_dttm", "modi_dttm"
+    );
+
     private final JdbcClient jdbc;
     private final ObjectMapper objectMapper;
 
@@ -43,20 +48,7 @@ public class UiSeedDataset implements SeedDataset {
                  WHERE status = 'TRANSLATED' AND ko_text IS NOT NULL
                  ORDER BY source_type, msg_key
                 """)
-                .query((rs, _i) -> {
-                    ObjectNode o = objectMapper.createObjectNode();
-                    o.put("msg_key", rs.getString("msg_key"));
-                    o.put("source_type", rs.getString("source_type"));
-                    o.put("category", rs.getString("category"));
-                    o.put("src_sha256", rs.getString("src_sha256"));
-                    o.put("src_text", rs.getString("src_text"));
-                    o.put("ko_text", rs.getString("ko_text"));
-                    o.put("status", rs.getString("status"));
-                    o.put("sonar_version", rs.getString("sonar_version"));
-                    o.put("rgsn_dttm", rs.getString("rgsn_dttm"));
-                    o.put("modi_dttm", rs.getString("modi_dttm"));
-                    return o;
-                })
+                .query((rs, _i) -> JsonFileSupport.rowToObjectNode(objectMapper, rs, COLUMNS))
                 .list();
         return JsonFileSupport.writeJsonlGz(objectMapper, file, rows);
     }
@@ -85,13 +77,7 @@ public class UiSeedDataset implements SeedDataset {
                       INSERT (msg_key, source_type, category, src_sha256, src_text, ko_text, status, sonar_version, rgsn_dttm, modi_dttm)
                       VALUES (s.msg_key, s.source_type, s.category, s.src_sha256, s.src_text, s.ko_text, s.status, s.sonar_version, s.rgsn_dttm, s.modi_dttm)
                 """)
-                .params(
-                        d.get("msg_key").asString(), d.get("source_type").asString(),
-                        d.get("category").asString(), d.get("src_sha256").asString(),
-                        d.get("src_text").asString(), d.get("ko_text").asString(),
-                        d.get("status").asString(), d.get("sonar_version").asString(),
-                        d.get("rgsn_dttm").asString(), d.get("modi_dttm").asString()
-                )
+                .params(JsonFileSupport.extractStringFields(d, COLUMNS))
                 .update());
     }
 }

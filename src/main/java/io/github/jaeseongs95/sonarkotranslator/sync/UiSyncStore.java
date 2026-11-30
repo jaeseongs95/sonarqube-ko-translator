@@ -1,8 +1,10 @@
 package io.github.jaeseongs95.sonarkotranslator.sync;
 
-import io.github.jaeseongs95.sonarkotranslator.service.HashUtils;
+import io.github.jaeseongs95.sonarkotranslator.sync.IncrementalDiffExecutor.DiffCallbacks;
+import io.github.jaeseongs95.sonarkotranslator.sync.IncrementalDiffExecutor.ExistingState;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -16,9 +18,11 @@ public class UiSyncStore {
     private static final Pattern HANGUL = Pattern.compile("[가-힣]");
 
     private final JdbcClient jdbc;
+    private final IncrementalDiffExecutor diffExecutor;
 
-    public UiSyncStore(JdbcClient jdbc) {
+    public UiSyncStore(JdbcClient jdbc, IncrementalDiffExecutor diffExecutor) {
         this.jdbc = jdbc;
+        this.diffExecutor = diffExecutor;
     }
 
     public void upsertRows(List<UiSourceRow> rows, String scope, String version, Map<String, String> seedKo) {
@@ -26,29 +30,23 @@ public class UiSyncStore {
             return;
         }
         Set<String> types = new HashSet<>();
+        Map<String, UiSourceRow> sources = new LinkedHashMap<>();
         for (UiSourceRow r : rows) {
             types.add(r.sourceType());
+            sources.put(r.msgKey(), r);
         }
-        Map<String, String[]> existing = new HashMap<>();
+        Map<String, ExistingState> existing = new HashMap<>();
         jdbc.sql("SELECT msg_key, src_sha256, status FROM ui_l10n_ko WHERE source_type IN (:types)")
                 .param("types", types)
                 .query((rs, _i) -> {
-                    existing.put(rs.getString("msg_key"), new String[]{rs.getString("src_sha256"), rs.getString("status")});
+                    existing.put(rs.getString("msg_key"), new ExistingState(rs.getString("src_sha256"), rs.getString("status")));
                     return null;
                 })
                 .list();
 
-        int inserted = 0;
-        int updated = 0;
-        int unchanged = 0;
-        int deprecated = 0;
-        Set<String> seen = new HashSet<>();
-
-        for (UiSourceRow r : rows) {
-            seen.add(r.msgKey());
-            String hash = HashUtils.sha256(r.srcText());
-            String[] cur = existing.get(r.msgKey());
-            if (cur == null) {
+        diffExecutor.reconcile(scope, version, sources, UiSourceRow::srcText, existing, new DiffCallbacks<>() {
+            @Override
+            public void insertNew(UiSourceRow r, String hash) {
                 String ko = seedKo.get(r.msgKey());
                 boolean translated = ko != null && HANGUL.matcher(ko).find();
                 jdbc.sql("""
@@ -58,8 +56,10 @@ public class UiSyncStore {
                         .params(r.msgKey(), r.sourceType(), r.category(), hash, r.srcText(),
                                 translated ? ko : null, translated ? "TRANSLATED" : "PENDING", version)
                         .update();
-                inserted++;
-            } else if (!cur[0].equals(hash)) {
+            }
+
+            @Override
+            public void markNeedsUpdate(UiSourceRow r, String hash) {
                 jdbc.sql("""
                         UPDATE ui_l10n_ko
                            SET source_type = ?, category = ?, src_sha256 = ?, src_text = ?,
@@ -68,8 +68,10 @@ public class UiSyncStore {
                         """)
                         .params(r.sourceType(), r.category(), hash, r.srcText(), version, r.msgKey())
                         .update();
-                updated++;
-            } else if ("DEPRECATED".equals(cur[1])) {
+            }
+
+            @Override
+            public void reactivate(UiSourceRow r) {
                 jdbc.sql("""
                         UPDATE ui_l10n_ko
                            SET status = CASE WHEN ko_text IS NOT NULL THEN 'TRANSLATED' ELSE 'PENDING' END,
@@ -78,27 +80,14 @@ public class UiSyncStore {
                         """)
                         .param(r.msgKey())
                         .update();
-                unchanged++;
-            } else {
-                unchanged++;
             }
-        }
 
-        for (Map.Entry<String, String[]> e : existing.entrySet()) {
-            if (!seen.contains(e.getKey()) && !"DEPRECATED".equals(e.getValue()[1])) {
+            @Override
+            public void deprecate(String msgKey) {
                 jdbc.sql("UPDATE ui_l10n_ko SET status = 'DEPRECATED', modi_dttm = CURRENT_TIMESTAMP WHERE msg_key = ?")
-                        .param(e.getKey())
+                        .param(msgKey)
                         .update();
-                deprecated++;
             }
-        }
-
-        jdbc.sql("""
-                INSERT INTO l10n_sync_log (sonar_version, target_scope, inserted_cnt, updated_cnt, unchanged_cnt, deprecated_cnt)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """)
-                .params(version, scope, inserted, updated, unchanged, deprecated)
-                .update();
-        System.out.printf("[SYNC %s] inserted=%d updated=%d unchanged=%d deprecated=%d%n", scope, inserted, updated, unchanged, deprecated);
+        });
     }
 }

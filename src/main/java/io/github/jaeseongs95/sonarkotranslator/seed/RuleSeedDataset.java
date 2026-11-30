@@ -10,6 +10,11 @@ import tools.jackson.databind.node.ObjectNode;
 @Component
 public class RuleSeedDataset implements SeedDataset {
 
+    private static final List<String> COLUMNS = List.of(
+            "rule_key", "section_key", "context_key", "language", "src_sha256",
+            "src_text", "ko_text", "status", "sonar_version", "rgsn_dttm", "modi_dttm"
+    );
+
     private final JdbcClient jdbc;
     private final ObjectMapper objectMapper;
 
@@ -43,21 +48,7 @@ public class RuleSeedDataset implements SeedDataset {
                  WHERE status = 'TRANSLATED' AND ko_text IS NOT NULL
                  ORDER BY language, rule_key, section_key, context_key
                 """)
-                .query((rs, _i) -> {
-                    ObjectNode o = objectMapper.createObjectNode();
-                    o.put("rule_key", rs.getString("rule_key"));
-                    o.put("section_key", rs.getString("section_key"));
-                    o.put("context_key", rs.getString("context_key"));
-                    o.put("language", rs.getString("language"));
-                    o.put("src_sha256", rs.getString("src_sha256"));
-                    o.put("src_text", rs.getString("src_text"));
-                    o.put("ko_text", rs.getString("ko_text"));
-                    o.put("status", rs.getString("status"));
-                    o.put("sonar_version", rs.getString("sonar_version"));
-                    o.put("rgsn_dttm", rs.getString("rgsn_dttm"));
-                    o.put("modi_dttm", rs.getString("modi_dttm"));
-                    return o;
-                })
+                .query((rs, _i) -> JsonFileSupport.rowToObjectNode(objectMapper, rs, COLUMNS))
                 .list();
         return JsonFileSupport.writeJsonlGz(objectMapper, file, rows);
     }
@@ -86,14 +77,7 @@ public class RuleSeedDataset implements SeedDataset {
                       INSERT (rule_key, section_key, context_key, language, src_sha256, src_text, ko_text, status, sonar_version, rgsn_dttm, modi_dttm)
                       VALUES (s.rule_key, s.section_key, s.context_key, s.language, s.src_sha256, s.src_text, s.ko_text, s.status, s.sonar_version, s.rgsn_dttm, s.modi_dttm)
                 """)
-                .params(
-                        d.get("rule_key").asString(), d.get("section_key").asString(),
-                        d.get("context_key").asString(), d.get("language").asString(),
-                        d.get("src_sha256").asString(), d.get("src_text").asString(),
-                        d.get("ko_text").asString(), d.get("status").asString(),
-                        d.get("sonar_version").asString(), d.get("rgsn_dttm").asString(),
-                        d.get("modi_dttm").asString()
-                )
+                .params(JsonFileSupport.extractStringFields(d, COLUMNS))
                 .update());
     }
 }

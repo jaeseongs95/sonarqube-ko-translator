@@ -21,6 +21,7 @@ import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
 import io.github.jaeseongs95.sonarkotranslator.sync.ContainerBridge;
 import io.github.jaeseongs95.sonarkotranslator.sync.DashboardsSyncTask;
 import io.github.jaeseongs95.sonarkotranslator.sync.DockerContainerBridge;
+import io.github.jaeseongs95.sonarkotranslator.sync.IncrementalDiffExecutor;
 import io.github.jaeseongs95.sonarkotranslator.sync.JdbcSonarRuleSourceReader;
 import io.github.jaeseongs95.sonarkotranslator.sync.RestSonarApiClient;
 import io.github.jaeseongs95.sonarkotranslator.sync.RulesSyncTask;
@@ -277,11 +278,12 @@ class H2AnsiSqlServicesTest {
 
             SonarApiClient apiClient = new RestSonarApiClient(syncProps, mapper, emptyBuilderProvider);
             JdbcSonarRuleSourceReader ruleReader = new JdbcSonarRuleSourceReader(syncProps);
-            UiSyncStore syncStore = new UiSyncStore(jdbc);
+            IncrementalDiffExecutor diffExecutor = new IncrementalDiffExecutor(jdbc);
+            UiSyncStore syncStore = new UiSyncStore(jdbc, diffExecutor);
             SyncService sync = new SyncService(
                     apiClient,
                     List.of(
-                            new RulesSyncTask(ruleReader, jdbc),
+                            new RulesSyncTask(ruleReader, jdbc, diffExecutor),
                             new DashboardsSyncTask(fakeBridge, mapper, syncStore),
                             new SettingsSyncTask(apiClient, mapper, syncStore),
                             new UiSyncTask(fakeBridge, apiClient, jsParser, syncStore)
