@@ -401,13 +401,13 @@ public class SyncService {
         System.out.printf("[SYNC RULES] inserted=%d updated=%d unchanged=%d deprecated=%d%n", inserted, updated, unchanged, deprecated);
     }
 
-    private Path createWorkTempFile(String prefix, String suffix) throws IOException {
+    Path createWorkTempFile(String prefix, String suffix) throws IOException {
         Path workDir = Path.of(props.getWorkDir());
         Files.createDirectories(workDir);
         return Files.createTempFile(workDir, prefix, suffix);
     }
 
-    private String resolveDockerBin() {
+    String resolveDockerBin() {
         Path p = Path.of(props.getDockerBin());
         if (!p.isAbsolute()) {
             throw new IllegalArgumentException("docker-bin must be an absolute path: " + p);
@@ -415,7 +415,7 @@ public class SyncService {
         return p.normalize().toString();
     }
 
-    private String dockerExec(String shellCmd) throws IOException, InterruptedException {
+    String dockerExec(String shellCmd) throws IOException, InterruptedException {
         Process p = new ProcessBuilder(resolveDockerBin(), "exec", props.getSonarContainer(), "sh", "-c", shellCmd)
                 .redirectErrorStream(true)
                 .start();
@@ -426,7 +426,7 @@ public class SyncService {
         return out;
     }
 
-    private void dockerCp(String containerPath, Path dest) throws IOException, InterruptedException {
+    void dockerCp(String containerPath, Path dest) throws IOException, InterruptedException {
         Process p = new ProcessBuilder(resolveDockerBin(), "cp", props.getSonarContainer() + ":" + containerPath, dest.toString())
                 .redirectErrorStream(true)
                 .start();

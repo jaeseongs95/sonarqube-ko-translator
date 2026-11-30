@@ -286,8 +286,14 @@ public class SeedService {
                     JsonNode d = objectMapper.readTree(line);
                     jdbc.sql("""
                             MERGE INTO ui_l10n_ko AS t
-                            USING (SELECT ? AS msg_key, ? AS source_type, ? AS category, ? AS src_sha256,
-                                          ? AS src_text, ? AS ko_text, ? AS status, ? AS sonar_version,
+                            USING (SELECT CAST(? AS CHARACTER VARYING) AS msg_key,
+                                          CAST(? AS CHARACTER VARYING) AS source_type,
+                                          CAST(? AS CHARACTER VARYING) AS category,
+                                          CAST(? AS CHARACTER VARYING) AS src_sha256,
+                                          CAST(? AS CHARACTER VARYING) AS src_text,
+                                          CAST(? AS CHARACTER VARYING) AS ko_text,
+                                          CAST(? AS CHARACTER VARYING) AS status,
+                                          CAST(? AS CHARACTER VARYING) AS sonar_version,
                                           CAST(? AS TIMESTAMP WITH TIME ZONE) AS rgsn_dttm,
                                           CAST(? AS TIMESTAMP WITH TIME ZONE) AS modi_dttm) AS s
                                ON (t.msg_key = s.msg_key)
@@ -326,8 +332,15 @@ public class SeedService {
                     JsonNode d = objectMapper.readTree(line);
                     jdbc.sql("""
                             MERGE INTO rule_l10n_ko AS t
-                            USING (SELECT ? AS rule_key, ? AS section_key, ? AS context_key, ? AS language,
-                                          ? AS src_sha256, ? AS src_text, ? AS ko_text, ? AS status, ? AS sonar_version,
+                            USING (SELECT CAST(? AS CHARACTER VARYING) AS rule_key,
+                                          CAST(? AS CHARACTER VARYING) AS section_key,
+                                          CAST(? AS CHARACTER VARYING) AS context_key,
+                                          CAST(? AS CHARACTER VARYING) AS language,
+                                          CAST(? AS CHARACTER VARYING) AS src_sha256,
+                                          CAST(? AS CHARACTER VARYING) AS src_text,
+                                          CAST(? AS CHARACTER VARYING) AS ko_text,
+                                          CAST(? AS CHARACTER VARYING) AS status,
+                                          CAST(? AS CHARACTER VARYING) AS sonar_version,
                                           CAST(? AS TIMESTAMP WITH TIME ZONE) AS rgsn_dttm,
                                           CAST(? AS TIMESTAMP WITH TIME ZONE) AS modi_dttm) AS s
                                ON (t.rule_key = s.rule_key AND t.section_key = s.section_key AND t.context_key = s.context_key)
