@@ -1,12 +1,14 @@
-package io.github.jaeseongs95.sonarkotranslator.service;
+package io.github.jaeseongs95.sonarkotranslator.transform;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import io.github.jaeseongs95.sonarkotranslator.service.L10nCacheService.CacheSnapshot;
-import io.github.jaeseongs95.sonarkotranslator.service.L10nCacheService.SectionKey;
+import io.github.jaeseongs95.sonarkotranslator.cache.CacheSnapshot;
+import io.github.jaeseongs95.sonarkotranslator.cache.L10nCacheReader;
+import io.github.jaeseongs95.sonarkotranslator.cache.SectionKey;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.servlet.function.ServerRequest;
@@ -17,8 +19,29 @@ import tools.jackson.databind.ObjectMapper;
 class ResponseTransformServiceTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
-    private final L10nCacheService cacheService = mock(L10nCacheService.class);
-    private final ResponseTransformService service = new ResponseTransformService(cacheService, mapper);
+    private final L10nCacheReader cacheReader = mock(L10nCacheReader.class);
+    private final ResponseTransformService service = new ResponseTransformService(
+            cacheReader,
+            mapper,
+            List.of(
+                    new RulesPayloadTransformer(),
+                    new IssuesPayloadTransformer(),
+                    new HotspotsPayloadTransformer(),
+                    new DashboardsPayloadTransformer(mapper)
+            )
+    );
+
+    @Test
+    void exposesAllConfiguredRoutePathsFromTransformers() {
+        assertThat(service.supportedRoutePaths()).containsExactlyInAnyOrder(
+                "/api/rules/show",
+                "/api/rules/search",
+                "/api/issues/search",
+                "/api/hotspots/show",
+                "/api/v2/dashboards",
+                "/api/v2/dashboards/**"
+        );
+    }
 
     @Test
     void transformsRuleAndBuiltinDashboardJson() throws Exception {
@@ -122,7 +145,7 @@ class ResponseTransformServiceTest {
         assertThat(service.transformNode("/api/v2/dashboards", dashArray, snap)).isTrue();
         assertThat(dashArray.get(0).path("name").asString()).isEqualTo("보안");
 
-        // Negative / missing key / invalid layout branches
+        // Negative / missing key / invalid layout / non-object branches
         assertThat(service.transformNode("/api/rules/show", mapper.readTree("{}"), snap)).isFalse();
         assertThat(service.transformNode("/api/rules/show", mapper.readTree("{\"rule\":{}}"), snap)).isFalse();
         assertThat(service.transformNode("/api/rules/show", mapper.readTree("{\"rule\":{\"key\":\"unknown\",\"name\":\"x\"}}"), snap)).isFalse();
@@ -138,7 +161,6 @@ class ResponseTransformServiceTest {
         assertThat(service.transformNode("/api/v2/dashboards", mapper.readTree("{\"dashboards\":[{\"key\":\"sec\",\"name\":\"S\",\"layout\":\"{\\\"children\\\":[{\\\"key\\\":\\\"missing\\\"}]}\"}]}"), snap)).isTrue();
         assertThat(service.transformNode("/api/v2/dashboards", mapper.readTree("\"primitive\""), snap)).isFalse();
 
-        // Non-object roots, non-object array elements, and null path branches
         JsonNode arrayRoot = mapper.readTree("[]");
         assertThat(service.transformNode("/api/rules/show", arrayRoot, snap)).isFalse();
         assertThat(service.transformNode("/api/rules/search", arrayRoot, snap)).isFalse();
@@ -166,21 +188,21 @@ class ResponseTransformServiceTest {
         assertThat(service.transform(req, resp, null)).isNull();
         assertThat(service.transform(req, "   ")).isEqualTo("   ");
 
-        when(cacheService.snapshot()).thenReturn(CacheSnapshot.EMPTY);
+        when(cacheReader.snapshot()).thenReturn(CacheSnapshot.EMPTY);
         assertThat(service.transform(req, "{\"a\":1}")).isEqualTo("{\"a\":1}");
 
         CacheSnapshot sectionsOnly = new CacheSnapshot(Map.of(), Map.of(new SectionKey("java:S1", "default", ""), "<p>ko</p>"), Map.of(), OffsetDateTime.now());
-        when(cacheService.snapshot()).thenReturn(sectionsOnly);
+        when(cacheReader.snapshot()).thenReturn(sectionsOnly);
         assertThat(service.transform(req, "{\"rule\":{\"key\":\"java:S1\",\"htmlDesc\":\"<p>en</p>\"}}")).contains("<p>ko</p>");
 
         CacheSnapshot dashboardsOnly = new CacheSnapshot(Map.of(), Map.of(), Map.of("dashboard.d1.name", "대시보드"), OffsetDateTime.now());
-        when(cacheService.snapshot()).thenReturn(dashboardsOnly);
+        when(cacheReader.snapshot()).thenReturn(dashboardsOnly);
         when(req.path()).thenReturn("/api/v2/dashboards");
         assertThat(service.transform(req, "{\"key\":\"d1\",\"name\":\"Dash\"}")).contains("대시보드");
 
         when(req.path()).thenReturn("/api/rules/show");
         CacheSnapshot populated = new CacheSnapshot(Map.of("java:S100", "한글"), Map.of(), Map.of(), OffsetDateTime.now());
-        when(cacheService.snapshot()).thenReturn(populated);
+        when(cacheReader.snapshot()).thenReturn(populated);
         assertThat(service.transform(req, "not-valid-json")).isEqualTo("not-valid-json");
         assertThat(service.transform(req, resp, "{\"rule\":{\"key\":\"java:S100\",\"name\":\"en\"}}"))
                 .contains("한글");

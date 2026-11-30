@@ -1,4 +1,4 @@
-package io.github.jaeseongs95.sonarkotranslator.service;
+package io.github.jaeseongs95.sonarkotranslator.cache;
 
 import java.time.OffsetDateTime;
 import java.util.HashMap;
@@ -12,22 +12,13 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+/**
+ * In-memory localization cache backed by ANSI SQL queries against {@code sonar_l10n_ko}.
+ */
 @Service
-public class L10nCacheService {
+public class L10nCacheService implements L10nCacheReader, L10nCacheReloader {
 
     private static final Logger log = LoggerFactory.getLogger(L10nCacheService.class);
-
-    public record SectionKey(String ruleKey, String sectionKey, String contextKey) {
-    }
-
-    public record CacheSnapshot(
-            Map<String, String> ruleNames,
-            Map<SectionKey, String> ruleSections,
-            Map<String, String> dashboards,
-            OffsetDateTime lastModi
-    ) {
-        public static final CacheSnapshot EMPTY = new CacheSnapshot(Map.of(), Map.of(), Map.of(), null);
-    }
 
     private final JdbcClient jdbc;
     private final AtomicReference<CacheSnapshot> snapshotRef = new AtomicReference<>(CacheSnapshot.EMPTY);
@@ -36,6 +27,7 @@ public class L10nCacheService {
         this.jdbc = jdbc;
     }
 
+    @Override
     public CacheSnapshot snapshot() {
         return snapshotRef.get();
     }
@@ -58,6 +50,7 @@ public class L10nCacheService {
         }
     }
 
+    @Override
     public synchronized boolean reload(boolean force) {
         OffsetDateTime latest = jdbc.sql("""
                 SELECT MAX(modi_dttm)

@@ -6,10 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
+import io.github.jaeseongs95.sonarkotranslator.dom.HtmlRuleDomService;
+import io.github.jaeseongs95.sonarkotranslator.dom.SegmentItem;
+import io.github.jaeseongs95.sonarkotranslator.seed.RuleSegmentService;
+import io.github.jaeseongs95.sonarkotranslator.seed.SeedArchiveService;
+import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
 import io.github.jaeseongs95.sonarkotranslator.service.HashUtils;
-import io.github.jaeseongs95.sonarkotranslator.service.HtmlRuleDomService;
-import io.github.jaeseongs95.sonarkotranslator.service.HtmlRuleDomService.SegmentItem;
-import io.github.jaeseongs95.sonarkotranslator.service.SeedService;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -131,7 +133,13 @@ class LocalPostgresGatewayIntegrationTest {
     private JdbcClient jdbc;
 
     @Autowired
-    private SeedService seedService;
+    private UiTranslationImportService uiImportService;
+
+    @Autowired
+    private RuleSegmentService ruleSegmentService;
+
+    @Autowired
+    private SeedArchiveService seedArchiveService;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -167,10 +175,10 @@ class LocalPostgresGatewayIntegrationTest {
                 dashDescKey, "전체 프로젝트 상태 지표",
                 settingKey, "SCM 센서 비활성화"
         ));
-        seedService.importUi(uiPatchPath);
+        uiImportService.importUi(uiPatchPath);
 
         Path extractedGz = tempDir.resolve("segments.jsonl.gz");
-        seedService.extractRules(extractedGz);
+        ruleSegmentService.extractRules(extractedGz);
 
         List<SegmentItem> segments = new ArrayList<>();
         try (BufferedReader br = new BufferedReader(new InputStreamReader(
@@ -196,7 +204,7 @@ class LocalPostgresGatewayIntegrationTest {
         try (OutputStream os = new GZIPOutputStream(Files.newOutputStream(translatedGz))) {
             os.write(objectMapper.writeValueAsBytes(koSegments));
         }
-        seedService.reconstructRules(translatedGz);
+        ruleSegmentService.reconstructRules(translatedGz);
 
         String storedKoHtml = jdbc.sql("""
                 SELECT ko_text
@@ -258,13 +266,13 @@ class LocalPostgresGatewayIntegrationTest {
         assertTrue(statusRes.body().contains("\"status\":\"UP\""));
 
         Path seedDir = tempDir.resolve("seed");
-        seedService.exportSeed(seedDir);
+        seedArchiveService.exportSeed(seedDir);
         assertTrue(Files.exists(seedDir.resolve("ui_l10n_ko.jsonl.gz")));
         assertTrue(Files.exists(seedDir.resolve("rule_l10n_ko.jsonl.gz")));
 
         jdbc.sql("DELETE FROM ui_l10n_ko").update();
         jdbc.sql("DELETE FROM rule_l10n_ko").update();
-        seedService.importSeed(seedDir);
+        seedArchiveService.importSeed(seedDir);
 
         Integer uiRestored = jdbc.sql("SELECT COUNT(*) FROM ui_l10n_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
         Integer ruleRestored = jdbc.sql("SELECT COUNT(*) FROM rule_l10n_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();

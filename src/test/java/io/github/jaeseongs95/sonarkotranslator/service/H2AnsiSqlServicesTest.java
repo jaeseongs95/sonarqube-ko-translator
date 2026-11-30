@@ -9,14 +9,34 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpServer;
+import io.github.jaeseongs95.sonarkotranslator.cache.CacheSnapshot;
+import io.github.jaeseongs95.sonarkotranslator.cache.L10nCacheService;
 import io.github.jaeseongs95.sonarkotranslator.config.L10nAppProperties;
-import io.github.jaeseongs95.sonarkotranslator.service.L10nCacheService.CacheSnapshot;
+import io.github.jaeseongs95.sonarkotranslator.dom.HtmlRuleDomService;
+import io.github.jaeseongs95.sonarkotranslator.seed.RuleSeedDataset;
+import io.github.jaeseongs95.sonarkotranslator.seed.RuleSegmentService;
+import io.github.jaeseongs95.sonarkotranslator.seed.SeedArchiveService;
+import io.github.jaeseongs95.sonarkotranslator.seed.UiSeedDataset;
+import io.github.jaeseongs95.sonarkotranslator.seed.UiTranslationImportService;
+import io.github.jaeseongs95.sonarkotranslator.sync.ContainerBridge;
+import io.github.jaeseongs95.sonarkotranslator.sync.DashboardsSyncTask;
+import io.github.jaeseongs95.sonarkotranslator.sync.DockerContainerBridge;
+import io.github.jaeseongs95.sonarkotranslator.sync.JdbcSonarRuleSourceReader;
+import io.github.jaeseongs95.sonarkotranslator.sync.RestSonarApiClient;
+import io.github.jaeseongs95.sonarkotranslator.sync.RulesSyncTask;
+import io.github.jaeseongs95.sonarkotranslator.sync.SettingsSyncTask;
+import io.github.jaeseongs95.sonarkotranslator.sync.SonarApiClient;
+import io.github.jaeseongs95.sonarkotranslator.sync.SyncService;
+import io.github.jaeseongs95.sonarkotranslator.sync.UiSyncStore;
+import io.github.jaeseongs95.sonarkotranslator.sync.UiSyncTask;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.util.List;
@@ -29,9 +49,11 @@ import java.util.jar.JarOutputStream;
 import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
 class H2AnsiSqlServicesTest {
@@ -60,8 +82,14 @@ class H2AnsiSqlServicesTest {
         HtmlRuleDomService domService = new HtmlRuleDomService();
         JsMessagesParserService jsParser = new JsMessagesParserService();
 
-        // 1. Seed & PluginJarBuilder coverage
-        SeedService seedService = new SeedService(jdbc, tpl, mapper, domService);
+        // 1. Seed & segment services coverage
+        UiTranslationImportService uiImportService = new UiTranslationImportService(jdbc, mapper);
+        RuleSegmentService ruleSegmentService = new RuleSegmentService(jdbc, tpl, mapper, domService);
+        SeedArchiveService seedArchiveService = new SeedArchiveService(List.of(
+                new RuleSeedDataset(jdbc, mapper),
+                new UiSeedDataset(jdbc, mapper)
+        ));
+
         tpl.update("""
                 INSERT INTO ui_l10n_ko (msg_key, source_type, category, src_sha256, src_text, ko_text, status, sonar_version)
                 VALUES ('core.ok', 'UI_CORE', 'core', ?, 'OK', '확인', 'TRANSLATED', '26.11'),
@@ -78,11 +106,11 @@ class H2AnsiSqlServicesTest {
         try (OutputStream os = new GZIPOutputStream(Files.newOutputStream(uiPatchGz))) {
             os.write(mapper.writeValueAsBytes(Map.of("property.a.name", "설정 A", "ignored.blank", "   ")));
         }
-        seedService.importUi(uiPatchGz);
+        assertEquals(1, uiImportService.importUi(uiPatchGz));
 
         Path blankSeedDir = tempDir.resolve("empty-seed");
         Files.createDirectories(blankSeedDir);
-        seedService.importSeed(blankSeedDir);
+        seedArchiveService.importSeed(blankSeedDir);
 
         tpl.update("""
                 INSERT INTO rule_l10n_ko (rule_key, section_key, context_key, language, src_sha256, src_text, status, sonar_version)
@@ -93,7 +121,7 @@ class H2AnsiSqlServicesTest {
                 HashUtils.sha256("<p>Fix <code>x</code></p><pre><code>// Noncompliant</code></pre>")
         );
         Path segsGz = tempDir.resolve("segs.jsonl.gz");
-        seedService.extractRules(segsGz);
+        ruleSegmentService.extractRules(segsGz);
 
         Path transJson = tempDir.resolve("trans.json");
         mapper.writeValue(transJson.toFile(), Map.of(
@@ -101,18 +129,18 @@ class H2AnsiSqlServicesTest {
                 HtmlRuleDomService.segmentId("body", "Fix `x`"), "수정 `x`",
                 HtmlRuleDomService.segmentId("comment", "Noncompliant"), "비준수"
         ));
-        seedService.reconstructRules(transJson);
+        ruleSegmentService.reconstructRules(transJson);
 
         Path seedDir = tempDir.resolve("seed");
-        seedService.exportSeed(seedDir);
-        seedService.importSeed(seedDir); // MATCHED path
+        seedArchiveService.exportSeed(seedDir);
+        seedArchiveService.importSeed(seedDir); // MATCHED path
         tpl.update("DELETE FROM ui_l10n_ko");
         tpl.update("DELETE FROM rule_l10n_ko");
-        seedService.importSeed(seedDir); // NOT MATCHED path
+        seedArchiveService.importSeed(seedDir); // NOT MATCHED path
         assertEquals(4, tpl.queryForObject("SELECT COUNT(*) FROM ui_l10n_ko WHERE status='TRANSLATED'", Integer.class));
         assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM rule_l10n_ko WHERE status='TRANSLATED'", Integer.class));
 
-        // 2. PluginJarBuilderService coverage (with overlapping core key)
+        // 2. PluginJarBuilderService coverage
         Path origJar = tempDir.resolve("orig.jar");
         Path targetJar = tempDir.resolve("out.jar");
         try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(origJar))) {
@@ -149,7 +177,7 @@ class H2AnsiSqlServicesTest {
         }
         jarBuilder.buildJar(noCoreJar.toString(), tempDir.resolve("nocore-out.jar").toString());
 
-        // 3. L10nCacheService coverage (including ready/scheduled + error catches)
+        // 3. L10nCacheService coverage
         L10nCacheService cache = new L10nCacheService(jdbc);
         cache.onReady();
         CacheSnapshot snap1 = cache.snapshot();
@@ -163,7 +191,7 @@ class H2AnsiSqlServicesTest {
         failingCache.onReady();
         failingCache.scheduledReload();
 
-        // 4. SyncService full flow (mock HTTP server + second H2 Sonar DB + local app artifacts)
+        // 4. Sync package full DIP flow (fake ContainerBridge + RestSonarApiClient + JdbcSonarRuleSourceReader + SyncTasks)
         HttpServer apiServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
             apiServer.createContext("/api/system/status", ex -> {
@@ -223,30 +251,47 @@ class H2AnsiSqlServicesTest {
             syncProps.setSonarDbUrl(srcDbUrl);
             syncProps.setSonarDbUsername("sa");
             syncProps.setSonarDbPassword("");
-            String absDocker = tempDir.resolve("docker").toAbsolutePath().toString();
             syncProps.setWorkDir(workDir.toString());
-            syncProps.setDockerBin(absDocker);
 
-            SyncService sync = new SyncService(syncProps, jdbc, mapper, jsParser) {
+            @SuppressWarnings("unchecked")
+            ObjectProvider<RestClient.Builder> emptyBuilderProvider = mock(ObjectProvider.class);
+            when(emptyBuilderProvider.getIfAvailable(org.mockito.ArgumentMatchers.any())).thenReturn(RestClient.builder());
+
+            DockerContainerBridge realBridge = new DockerContainerBridge(syncProps);
+            ContainerBridge fakeBridge = new ContainerBridge() {
                 @Override
-                String dockerExec(String shellCmd) {
+                public String exec(String shellCmd) {
                     return shellCmd.contains("messages-") ? "/opt/sq/messages-1.js" : "/opt/sq/sonar-app.jar";
                 }
 
                 @Override
-                void dockerCp(String containerPath, Path dest) throws java.io.IOException {
-                    Files.copy(containerPath.contains("messages-") ? mockJs : mockAppJar, dest,
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                public void copyFromContainer(String containerPath, Path dest) throws IOException {
+                    Files.copy(containerPath.contains("messages-") ? mockJs : mockAppJar, dest, StandardCopyOption.REPLACE_EXISTING);
+                }
+
+                @Override
+                public Path createWorkTempFile(String prefix, String suffix) throws IOException {
+                    return realBridge.createWorkTempFile(prefix, suffix);
                 }
             };
 
+            SonarApiClient apiClient = new RestSonarApiClient(syncProps, mapper, emptyBuilderProvider);
+            JdbcSonarRuleSourceReader ruleReader = new JdbcSonarRuleSourceReader(syncProps);
+            UiSyncStore syncStore = new UiSyncStore(jdbc);
+            SyncService sync = new SyncService(
+                    apiClient,
+                    List.of(
+                            new RulesSyncTask(ruleReader, jdbc),
+                            new DashboardsSyncTask(fakeBridge, mapper, syncStore),
+                            new SettingsSyncTask(apiClient, mapper, syncStore),
+                            new UiSyncTask(fakeBridge, apiClient, jsParser, syncStore)
+                    )
+            );
+
             sync.syncAll("all", settingsFile.toString());
             assertTrue(Files.isDirectory(workDir));
-            assertEquals(Path.of(absDocker).normalize().toString(), sync.resolveDockerBin());
-            syncProps.setDockerBin("relative/docker");
-            assertThrows(IllegalArgumentException.class, sync::resolveDockerBin);
 
-            // Second sync pass: trigger source change (NEEDS_UPDATE), deprecation, and reactivation
+            // Second sync pass: NEEDS_UPDATE + DEPRECATED
             Files.writeString(mockJs, "var e={\"core.ok\":\"OK changed\",\"other.fe\":\"X\"};export{e as t};");
             try (var conn = DriverManager.getConnection(srcDbUrl, "sa", "");
                  Statement st = conn.createStatement()) {
@@ -257,7 +302,7 @@ class H2AnsiSqlServicesTest {
             assertEquals(3, tpl.queryForObject("SELECT COUNT(*) FROM ui_l10n_ko WHERE status='DEPRECATED'", Integer.class));
             assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM rule_l10n_ko WHERE status='DEPRECATED'", Integer.class));
 
-            // Third sync pass: reactivate deprecated root_cause and new.ui
+            // Third sync pass: reactivate deprecated entries & scope dispatch
             Files.writeString(mockJs, "var e={\"core.ok\":\"OK changed\",\"other.fe\":\"X\",\"new.ui\":\"Hello\"};export{e as t};");
             try (var conn = DriverManager.getConnection(srcDbUrl, "sa", "");
                  Statement st = conn.createStatement()) {
@@ -270,7 +315,13 @@ class H2AnsiSqlServicesTest {
             assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM ui_l10n_ko WHERE status='DEPRECATED'", Integer.class));
             assertEquals(1, tpl.queryForObject("SELECT COUNT(*) FROM rule_l10n_ko WHERE status='DEPRECATED'", Integer.class));
 
-            SyncService rawSync = new SyncService(syncProps, jdbc, mapper, jsParser);
+            // DockerContainerBridge path resolution and process execution branches
+            String absDocker = tempDir.resolve("docker").toAbsolutePath().toString();
+            syncProps.setDockerBin(absDocker);
+            assertEquals(Path.of(absDocker).normalize().toString(), realBridge.resolveDockerBin());
+            syncProps.setDockerBin("relative/docker");
+            assertThrows(IllegalArgumentException.class, realBridge::resolveDockerBin);
+
             boolean isWindows = System.getProperty("os.name", "").toLowerCase().contains("win");
             Path okDocker = tempDir.resolve(isWindows ? "fake-docker-ok.cmd" : "fake-docker-ok.sh").toAbsolutePath();
             Path failDocker = tempDir.resolve(isWindows ? "fake-docker-fail.cmd" : "fake-docker-fail.sh").toAbsolutePath();
@@ -281,12 +332,12 @@ class H2AnsiSqlServicesTest {
                 failDocker.toFile().setExecutable(true);
             }
             syncProps.setDockerBin(okDocker.toString());
-            assertTrue(rawSync.dockerExec("echo hi").contains("docker-ok"));
-            rawSync.dockerCp("/a", tempDir.resolve("b"));
+            assertTrue(realBridge.exec("echo hi").contains("docker-ok"));
+            realBridge.copyFromContainer("/a", tempDir.resolve("b"));
 
             syncProps.setDockerBin(failDocker.toString());
-            assertThrows(IllegalStateException.class, () -> rawSync.dockerExec("echo hi"));
-            assertThrows(IllegalStateException.class, () -> rawSync.dockerCp("/a", tempDir.resolve("b")));
+            assertThrows(IllegalStateException.class, () -> realBridge.exec("echo hi"));
+            assertThrows(IllegalStateException.class, () -> realBridge.copyFromContainer("/a", tempDir.resolve("b")));
         } finally {
             apiServer.stop(0);
         }

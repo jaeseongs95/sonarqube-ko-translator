@@ -1,6 +1,8 @@
 package io.github.jaeseongs95.sonarkotranslator.web;
 
-import io.github.jaeseongs95.sonarkotranslator.service.L10nCacheService;
+import io.github.jaeseongs95.sonarkotranslator.cache.CacheSnapshot;
+import io.github.jaeseongs95.sonarkotranslator.cache.L10nCacheReader;
+import io.github.jaeseongs95.sonarkotranslator.cache.L10nCacheReloader;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -11,10 +13,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class L10nAdminController {
 
-    private final L10nCacheService cacheService;
+    private final L10nCacheReader cacheReader;
+    private final L10nCacheReloader cacheReloader;
 
-    public L10nAdminController(L10nCacheService cacheService) {
-        this.cacheService = cacheService;
+    public L10nAdminController(L10nCacheReader cacheReader, L10nCacheReloader cacheReloader) {
+        this.cacheReader = cacheReader;
+        this.cacheReloader = cacheReloader;
     }
 
     @PostMapping("/_l10n/reload")
@@ -23,8 +27,8 @@ public class L10nAdminController {
         if (!"127.0.0.1".equals(remote) && !"::1".equals(remote) && !"0:0:0:0:0:0:0:1".equals(remote)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Forbidden"));
         }
-        boolean reloaded = cacheService.reload(true);
-        L10nCacheService.CacheSnapshot snap = cacheService.snapshot();
+        boolean reloaded = cacheReloader.reload(true);
+        CacheSnapshot snap = cacheReader.snapshot();
         return ResponseEntity.ok(Map.of(
                 "reloaded", reloaded,
                 "ruleNames", snap.ruleNames().size(),

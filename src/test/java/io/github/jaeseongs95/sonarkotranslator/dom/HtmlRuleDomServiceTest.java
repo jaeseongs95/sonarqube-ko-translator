@@ -1,8 +1,7 @@
-package io.github.jaeseongs95.sonarkotranslator.service;
+package io.github.jaeseongs95.sonarkotranslator.dom;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.github.jaeseongs95.sonarkotranslator.service.HtmlRuleDomService.SegmentItem;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,7 +9,8 @@ import org.junit.jupiter.api.Test;
 
 class HtmlRuleDomServiceTest {
 
-    private final HtmlRuleDomService service = new HtmlRuleDomService();
+    private final RSyntaxCodeCommentProcessor commentProcessor = new RSyntaxCodeCommentProcessor();
+    private final HtmlRuleDomService service = new HtmlRuleDomService(commentProcessor);
 
     @Test
     void extractAndReconstructPreservesInlineCodeAndTranslatesPreComments() {
@@ -32,7 +32,8 @@ class HtmlRuleDomServiceTest {
                 }
                 </pre>""";
 
-        List<SegmentItem> segments = service.extractFromHtml(html, "php");
+        HtmlRuleDomService defaultCtorService = new HtmlRuleDomService();
+        List<SegmentItem> segments = defaultCtorService.extractFromHtml(html, "php");
         assertThat(segments).extracting(SegmentItem::kind)
                 .contains("body", "comment");
         assertThat(segments).extracting(SegmentItem::text)
@@ -93,7 +94,6 @@ class HtmlRuleDomServiceTest {
             } else if (seg.text().contains("Rollback missing wrapper")) {
                 koMap.put(seg.id(), "래퍼 누락");
             } else if (seg.text().contains("Keep untouched")) {
-                // Intentionally break backtick requirement to test fail-safe rollback to English block
                 koMap.put(seg.id(), "마커 손실 번역");
             }
         }
@@ -113,9 +113,9 @@ class HtmlRuleDomServiceTest {
                 "cloudformation", "terraform", "azureresourcemanager", "secrets", "text", "unknown"
         );
         for (String lang : langs) {
-            assertThat(service.mapSyntaxStyle(lang)).isNotBlank();
+            assertThat(commentProcessor.mapSyntaxStyle(lang)).isNotBlank();
         }
-        assertThat(service.mapSyntaxStyle(null)).isNotBlank();
+        assertThat(commentProcessor.mapSyntaxStyle(null)).isNotBlank();
 
         String multiHtml = """
                 <pre>
@@ -161,7 +161,7 @@ class HtmlRuleDomServiceTest {
         assertThat(rebuiltDoc).contains("여러 줄 설명").contains("첫째").contains("둘째").contains("// Leave untranslated");
 
         String sqlHtml = "<pre>-- SQL rule comment\nSELECT 1;</pre>";
-        assertThat(service.extractFromHtml(sqlHtml, "sql")).isEmpty(); // Java style unless matched; check vbnet/go
+        assertThat(service.extractFromHtml(sqlHtml, "sql")).isEmpty();
         assertThat(service.extractFromHtml("<pre>// Go comment\nfunc main(){}</pre>", "go"))
                 .extracting(SegmentItem::text).contains("Go comment");
     }

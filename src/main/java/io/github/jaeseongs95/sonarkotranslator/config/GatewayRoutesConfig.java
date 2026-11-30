@@ -1,6 +1,6 @@
 package io.github.jaeseongs95.sonarkotranslator.config;
 
-import io.github.jaeseongs95.sonarkotranslator.service.ResponseTransformService;
+import io.github.jaeseongs95.sonarkotranslator.transform.ResponseTransformService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -29,14 +29,7 @@ public class GatewayRoutesConfig {
         return route("ko-l10n-transform")
                 .route(
                         method(HttpMethod.GET)
-                                .and(path(
-                                        "/api/rules/show",
-                                        "/api/rules/search",
-                                        "/api/issues/search",
-                                        "/api/hotspots/show",
-                                        "/api/v2/dashboards",
-                                        "/api/v2/dashboards/**"
-                                ))
+                                .and(path(transformService.supportedRoutePaths()))
                                 .and(header("Accept-Language", "(?i).*ko.*")),
                         http()
                 )
