@@ -1,0 +1,293 @@
+package io.github.jaeseongs95.sonarkotranslator;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.net.httpserver.HttpServer;
+import io.github.jaeseongs95.sonarkotranslator.service.HashUtils;
+import io.github.jaeseongs95.sonarkotranslator.service.HtmlRuleDomService;
+import io.github.jaeseongs95.sonarkotranslator.service.HtmlRuleDomService.SegmentItem;
+import io.github.jaeseongs95.sonarkotranslator.service.SeedService;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@EnabledIfEnvironmentVariable(named = "TEST_DB_URL", matches = ".+")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class LocalPostgresGatewayIntegrationTest {
+
+    private static HttpServer mockUpstream;
+    private static int mockPort;
+
+    private static synchronized int ensureMockUpstream() throws Exception {
+        if (mockUpstream == null) {
+            mockUpstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            mockUpstream.createContext("/api/rules/show", exchange -> {
+                String json = """
+                        {
+                          "rule": {
+                            "key": "java:S100",
+                            "name": "Method names should comply with a naming convention",
+                            "descriptionSections": [
+                              {
+                                "key": "how_to_fix",
+                                "content": "<p>Use <code>camelCase</code> for methods.</p><pre><code>// Noncompliant\\nint Bad_Name() { return 1; }</code></pre>"
+                              }
+                            ]
+                          }
+                        }
+                        """;
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
+            });
+            mockUpstream.createContext("/api/v2/dashboards", exchange -> {
+                String json = """
+                        {
+                          "dashboards": [
+                            {
+                              "key": "project-health",
+                              "name": "Project Health",
+                              "description": "Overall project health metrics"
+                            }
+                          ]
+                        }
+                        """;
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
+            });
+            mockUpstream.createContext("/api/system/status", exchange -> {
+                byte[] bytes = "{\"status\":\"UP\",\"version\":\"26.11\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
+            });
+            mockUpstream.start();
+            mockPort = mockUpstream.getAddress().getPort();
+        }
+        return mockPort;
+    }
+
+    @DynamicPropertySource
+    static void registerProps(DynamicPropertyRegistry registry) throws Exception {
+        int port = ensureMockUpstream();
+        registry.add("spring.datasource.url", () -> System.getenv("TEST_DB_URL"));
+        registry.add("spring.datasource.username", () -> System.getenv("TEST_DB_USER"));
+        registry.add("spring.datasource.password", () -> System.getenv("TEST_DB_PASSWORD"));
+        registry.add("sonar.l10n.upstream-url", () -> "http://127.0.0.1:" + port);
+        registry.add("sonar.l10n.api-url", () -> "http://127.0.0.1:" + port);
+        registry.add("sonar.l10n.reload-interval-ms", () -> "600000");
+    }
+
+    @AfterAll
+    static void stopMockServer() {
+        if (mockUpstream != null) {
+            mockUpstream.stop(0);
+            mockUpstream = null;
+        }
+    }
+
+    @LocalServerPort
+    private int serverPort;
+
+    @Autowired
+    private JdbcClient jdbc;
+
+    @Autowired
+    private SeedService seedService;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Test
+    void fullLocalPostgresAndGatewayRoundTrip(@TempDir Path tempDir) throws Exception {
+        Integer triggerCount = jdbc.sql("""
+                SELECT COUNT(*)
+                  FROM information_schema.triggers
+                 WHERE trigger_schema = 'public'
+                """).query(Integer.class).single();
+        assertEquals(0, triggerCount, "Database must not define any triggers");
+
+        jdbc.sql("DELETE FROM ui_l10n_ko").update();
+        jdbc.sql("DELETE FROM rule_l10n_ko").update();
+
+        String dashNameKey = "dashboard.project-health.name";
+        String dashDescKey = "dashboard.project-health.description";
+        String settingKey = "property.sonar.scm.disabled.name";
+
+        insertUiRow(dashNameKey, "DASHBOARD", "Project Health");
+        insertUiRow(dashDescKey, "DASHBOARD", "Overall project health metrics");
+        insertUiRow(settingKey, "SETTING", "Disable the SCM Sensor");
+
+        String ruleNameSrc = "Method names should comply with a naming convention";
+        String ruleHtmlSrc = "<p>Use <code>camelCase</code> for methods.</p><pre><code>// Noncompliant\nint Bad_Name() { return 1; }</code></pre>";
+        insertRuleRow("java:S100", "__name__", "", "java", ruleNameSrc);
+        insertRuleRow("java:S100", "how_to_fix", "", "java", ruleHtmlSrc);
+
+        Path uiPatchPath = tempDir.resolve("ui_patch.json");
+        objectMapper.writeValue(uiPatchPath.toFile(), Map.of(
+                dashNameKey, "프로젝트 상태",
+                dashDescKey, "전체 프로젝트 상태 지표",
+                settingKey, "SCM 센서 비활성화"
+        ));
+        seedService.importUi(uiPatchPath);
+
+        Path extractedGz = tempDir.resolve("segments.jsonl.gz");
+        seedService.extractRules(extractedGz);
+
+        List<SegmentItem> segments = new ArrayList<>();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                new GZIPInputStream(Files.newInputStream(extractedGz)), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                JsonNode node = objectMapper.readTree(line);
+                segments.add(new SegmentItem(node.get("id").asString(), node.get("k").asString(), node.get("t").asString()));
+            }
+        }
+        assertTrue(segments.size() >= 3, "Expected title, body, and comment segments");
+
+        Map<String, String> koSegments = new LinkedHashMap<>();
+        for (SegmentItem seg : segments) {
+            switch (seg.kind()) {
+                case "title" -> koSegments.put(seg.id(), "메서드 이름은 명명 규칙을 준수해야 합니다");
+                case "body" -> koSegments.put(seg.id(), "메서드에는 `camelCase`을(를) 사용하세요.");
+                case "comment" -> koSegments.put(seg.id(), seg.text().replace("Noncompliant", "비준수"));
+            }
+        }
+
+        Path translatedGz = tempDir.resolve("translated.json.gz");
+        try (OutputStream os = new GZIPOutputStream(Files.newOutputStream(translatedGz))) {
+            os.write(objectMapper.writeValueAsBytes(koSegments));
+        }
+        seedService.reconstructRules(translatedGz);
+
+        String storedKoHtml = jdbc.sql("""
+                SELECT ko_text
+                  FROM rule_l10n_ko
+                 WHERE rule_key = 'java:S100' AND section_key = 'how_to_fix'
+                """).query(String.class).single();
+        assertTrue(storedKoHtml.contains("<code>camelCase</code>"), "Code tag must stay intact: " + storedKoHtml);
+        assertTrue(storedKoHtml.contains("// 비준수"), "Code comment must be translated: " + storedKoHtml);
+        assertTrue(storedKoHtml.contains("사용하세요."), "Prose must be translated: " + storedKoHtml);
+
+        HttpClient http = HttpClient.newHttpClient();
+        HttpResponse<String> reloadRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/_l10n/reload"))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, reloadRes.statusCode());
+        JsonNode reloadJson = objectMapper.readTree(reloadRes.body());
+        assertTrue(reloadJson.get("reloaded").asBoolean());
+        assertEquals(1, reloadJson.get("ruleNames").asInt());
+        assertEquals(1, reloadJson.get("ruleSections").asInt());
+        assertEquals(2, reloadJson.get("dashboards").asInt());
+
+        HttpResponse<String> koRuleRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/show?rule=java:S100"))
+                .header("Accept-Language", "ko-KR,ko;q=0.9")
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, koRuleRes.statusCode());
+        JsonNode koRuleJson = objectMapper.readTree(koRuleRes.body()).get("rule");
+        assertEquals("메서드 이름은 명명 규칙을 준수해야 합니다", koRuleJson.get("name").asString());
+        String liveContent = koRuleJson.get("descriptionSections").get(0).get("content").asString();
+        assertTrue(liveContent.contains("// 비준수"));
+        assertTrue(liveContent.contains("<code>camelCase</code>"));
+
+        HttpResponse<String> enRuleRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/show?rule=java:S100"))
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, enRuleRes.statusCode());
+        JsonNode enRuleJson = objectMapper.readTree(enRuleRes.body()).get("rule");
+        assertEquals(ruleNameSrc, enRuleJson.get("name").asString());
+        assertFalse(enRuleRes.body().contains("비준수"));
+
+        HttpResponse<String> dashRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/v2/dashboards"))
+                .header("Accept-Language", "ko")
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, dashRes.statusCode());
+        JsonNode dashNode = objectMapper.readTree(dashRes.body()).get("dashboards").get(0);
+        assertEquals("프로젝트 상태", dashNode.get("name").asString());
+        assertEquals("전체 프로젝트 상태 지표", dashNode.get("description").asString());
+
+        HttpResponse<String> statusRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/system/status"))
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, statusRes.statusCode());
+        assertTrue(statusRes.body().contains("\"status\":\"UP\""));
+
+        Path seedDir = tempDir.resolve("seed");
+        seedService.exportSeed(seedDir);
+        assertTrue(Files.exists(seedDir.resolve("ui_l10n_ko.jsonl.gz")));
+        assertTrue(Files.exists(seedDir.resolve("rule_l10n_ko.jsonl.gz")));
+
+        jdbc.sql("DELETE FROM ui_l10n_ko").update();
+        jdbc.sql("DELETE FROM rule_l10n_ko").update();
+        seedService.importSeed(seedDir);
+
+        Integer uiRestored = jdbc.sql("SELECT COUNT(*) FROM ui_l10n_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
+        Integer ruleRestored = jdbc.sql("SELECT COUNT(*) FROM rule_l10n_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
+        assertEquals(3, uiRestored);
+        assertEquals(2, ruleRestored);
+        assertNotNull(HtmlRuleDomService.segmentId("title", ruleNameSrc));
+    }
+
+    private void insertUiRow(String msgKey, String sourceType, String srcText) {
+        jdbc.sql("""
+                INSERT INTO ui_l10n_ko (msg_key, source_type, category, src_sha256, src_text, status, sonar_version)
+                VALUES (?, ?, '', ?, ?, 'PENDING', '26.11.0.134175')
+                """)
+                .params(msgKey, sourceType, HashUtils.sha256(srcText), srcText)
+                .update();
+    }
+
+    private void insertRuleRow(String ruleKey, String sectionKey, String contextKey, String language, String srcText) {
+        jdbc.sql("""
+                INSERT INTO rule_l10n_ko (rule_key, section_key, context_key, language, src_sha256, src_text, status, sonar_version)
+                VALUES (?, ?, ?, ?, ?, ?, 'PENDING', '26.11.0.134175')
+                """)
+                .params(ruleKey, sectionKey, contextKey, language, HashUtils.sha256(srcText), srcText)
+                .update();
+    }
+}
