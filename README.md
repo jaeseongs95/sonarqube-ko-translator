@@ -169,9 +169,17 @@ curl -X POST http://127.0.0.1:9000/_l10n/reload
 
 | Document | Description |
 | --- | --- |
+| [Documentation Index](docs/guide.md) | Diátaxis hub linking tutorials, guides, reference, and ADRs |
+| [Getting Started](docs/tutorials/getting-started.md) | Step-by-step tutorial from release download to verification |
+| [Operations Guide](docs/guides/operations.md) | `systemd`, Nginx TLS, cache reloads, backup, and troubleshooting |
+| [Sync and Translation Guide](docs/guides/sync-and-translate.md) | Incremental SonarQube updates, extraction, and seed exports |
+| [Migration Guide](docs/guides/migration.md) | Upgrading from v1.x plugin setups to v2.0+ plugin-free proxy |
+| [CLI Reference](docs/reference/cli.md) | Complete CLI subcommands, `sync` scopes, and file formats |
+| [Configuration Reference](docs/reference/configuration.md) | Environment variables, Spring properties, and fixed defaults |
+| [API and Schema Reference](docs/reference/api-and-schema.md) | Gateway routes, intercepted endpoints, and ANSI SQL schema |
+| [Architecture Overview](docs/architecture/overview.md) | Request pipelines, atomic cache, trust boundaries, and ADRs |
 | [.env.example](.env.example) | Sample environment configuration for runtime and `sync` CLI options |
 | [systemd/sonarqube-l10n-proxy.service](systemd/sonarqube-l10n-proxy.service) | Reference `systemd` unit file for running the proxy daemon |
-| [schema.sql](src/main/resources/schema.sql) | Portable ANSI SQL DDL for localization and sync tables |
 | [GitHub Releases](https://github.com/jaeseongs95/sonarqube-ko-translator/releases) | Release binaries, seed packs, checksums, and upgrade notes |
 | [LICENSE](LICENSE) | MIT license terms |
 

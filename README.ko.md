@@ -169,9 +169,17 @@ curl -X POST http://127.0.0.1:9000/_l10n/reload
 
 | 문서 | 설명 |
 | --- | --- |
+| [문서 목차](docs/guide.ko.md) | 튜토리얼·실전 가이드·레퍼런스·ADR 전체 허브 |
+| [시작하기](docs/tutorials/getting-started.ko.md) | 릴리즈 다운로드부터 시드 적재·검증까지 단계별 튜토리얼 |
+| [운영 가이드](docs/guides/operations.ko.md) | `systemd`, Nginx TLS 연동, 캐시 갱신, 백업 및 장애 대응 |
+| [동기화 및 번역 가이드](docs/guides/sync-and-translate.ko.md) | SonarQube 증분 동기화, 세그먼트 추출·재조립, 시드 내보내기 |
+| [마이그레이션 가이드](docs/guides/migration.ko.md) | v1.x 플러그인 환경에서 v2.0+ 플러그인 비의존 구조로 전환 |
+| [CLI 레퍼런스](docs/reference/cli.ko.md) | 전체 서브커맨드, `sync` 스코프 및 입출력 파일 명세 |
+| [설정 레퍼런스](docs/reference/configuration.ko.md) | 환경변수, Spring 속성 매핑 및 기본 설정 정본 |
+| [API 및 DB 스키마 레퍼런스](docs/reference/api-and-schema.ko.md) | 게이트웨이 라우트, 치환 엔드포인트 및 ANSI SQL 스키마 |
+| [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md) | 파이프라인 설계, 원자적 캐시, 보안 경계 및 ADR 안내 |
 | [.env.example](.env.example) | 런타임 및 `sync` CLI 환경변수 샘플 설정 |
 | [systemd/sonarqube-l10n-proxy.service](systemd/sonarqube-l10n-proxy.service) | 프록시 데몬 구동을 위한 표준 `systemd` 유닛 파일 |
-| [schema.sql](src/main/resources/schema.sql) | 로컬라이징 및 동기화 테이블용 표준 ANSI SQL DDL |
 | [GitHub Releases](https://github.com/jaeseongs95/sonarqube-ko-translator/releases) | 릴리즈 바이너리, 시드 팩, 체크섬 및 업그레이드 노트 |
 | [LICENSE](LICENSE) | MIT 라이선스 전문 |
 
