@@ -42,7 +42,6 @@ public class AnalyzerTemplateExtractor {
             "reportIssue", "addIssue", "addMessage", "createIssue", "report", "format", "formatted", "newIssue"
     );
     private static final Pattern HAS_SPACE_AND_WORDS = Pattern.compile("[A-Za-z]{2,}+\\s++[A-Za-z]{2,}+");
-    private static final Pattern STARTS_IDENTIFIER = Pattern.compile("^[a-z][a-z0-9_]*+(\\.[a-zA-Z0-9_]+)+$");
 
     private final IssueTemplateCompiler compiler;
 
@@ -225,10 +224,23 @@ public class AnalyzerTemplateExtractor {
         if (t.length() < 12 || t.length() > 300) {
             return false;
         }
-        if (t.contains("://") || t.contains("\n") || t.contains("<p>") || t.startsWith("SELECT ") || STARTS_IDENTIFIER.matcher(t).matches()) {
+        if (t.contains("://") || t.contains("\n") || t.contains("<p>") || t.startsWith("SELECT ") || isDottedIdentifier(t)) {
             return false;
         }
         return HAS_SPACE_AND_WORDS.matcher(t).find();
+    }
+
+    private static boolean isDottedIdentifier(String s) {
+        if (s.indexOf('.') <= 0 || s.indexOf(' ') >= 0) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!Character.isLetterOrDigit(c) && c != '_' && c != '.') {
+                return false;
+            }
+        }
+        return Character.isLowerCase(s.charAt(0));
     }
 
     private static boolean looksLikeStandaloneSentence(String s) {

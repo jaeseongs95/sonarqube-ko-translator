@@ -53,6 +53,7 @@ class AnalyzerTemplateExtractorTest {
         assertThat(AnalyzerTemplateExtractor.looksLikeIssueMessage("short")).isFalse();
         assertThat(AnalyzerTemplateExtractor.looksLikeIssueMessage("https://example.org/docs/rule")).isFalse();
         assertThat(AnalyzerTemplateExtractor.looksLikeIssueMessage("org.sonar.java.checks.SampleCheck")).isFalse();
+        assertThat(AnalyzerTemplateExtractor.looksLikeIssueMessage("Use foo.bar() instead.")).isTrue();
         assertThat(AnalyzerTemplateExtractor.looksLikeIssueMessage("Make this field final.")).isTrue();
     }
 
