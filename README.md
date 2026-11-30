@@ -59,7 +59,7 @@ cp .env.example /opt/sonarqube-l10n/.env
 # .env 파일에 DB 접속 정보 및 upstream URL(예: SonarQube 9001, 프록시 9000) 설정
 
 set -a && source /opt/sonarqube-l10n/.env && set +a
-java -Xmx512m -jar build/libs/sonarqube-ko-translator-1.1.1.jar import-seed --seed-dir ./seed
+java -Xmx512m -jar build/libs/sonarqube-ko-translator-1.2.0.jar import-seed --seed-dir ./seed
 ```
 
 ### 4. 프록시 실행 및 systemd 등록
