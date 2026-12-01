@@ -1,10 +1,12 @@
 package io.github.jaeseongs95.sonarkotranslator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
 import io.github.jaeseongs95.sonarkotranslator.service.HashUtils;
+import io.github.jaeseongs95.sonarkotranslator.sync.IssueTemplateCompiler;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -33,6 +35,36 @@ class H2GatewayRoutesIntegrationTest {
         if (mockUpstream == null) {
             mockUpstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             mockUpstream.createContext("/api/rules/show", ex -> {
+                String query = ex.getRequestURI().getRawQuery();
+                if (query != null && query.contains("rule=badstatus")) {
+                    byte[] errHtml = "<html><body>Bad Gateway</body></html>".getBytes(StandardCharsets.UTF_8);
+                    ex.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+                    ex.sendResponseHeaders(502, errHtml.length);
+                    try (OutputStream os = ex.getResponseBody()) {
+                        os.write(errHtml);
+                    }
+                    return;
+                }
+                if (query != null && query.contains("rule=plain")) {
+                    byte[] plain = "plain text rule payload".getBytes(StandardCharsets.UTF_8);
+                    ex.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+                    ex.sendResponseHeaders(200, plain.length);
+                    try (OutputStream os = ex.getResponseBody()) {
+                        os.write(plain);
+                    }
+                    return;
+                }
+                if (query != null && query.contains("rule=oversized")) {
+                    String bigName = "Oversized " + "X".repeat(5000);
+                    byte[] big = ("{\"rule\":{\"key\":\"java:S100\",\"name\":\"" + bigName + "\"}}")
+                            .getBytes(StandardCharsets.UTF_8);
+                    ex.getResponseHeaders().set("Content-Type", "application/json");
+                    ex.sendResponseHeaders(200, big.length);
+                    try (OutputStream os = ex.getResponseBody()) {
+                        os.write(big);
+                    }
+                    return;
+                }
                 byte[] b = """
                         {"rule":{"key":"java:S100","name":"Method names","descriptionSections":[{"key":"how_to_fix","content":"<p>English</p>"}]}}
                         """.getBytes(StandardCharsets.UTF_8);
@@ -62,7 +94,9 @@ class H2GatewayRoutesIntegrationTest {
             });
             mockUpstream.createContext("/api/l10n/index", ex -> {
                 String query = ex.getRequestURI().getRawQuery();
-                if (query != null && query.contains("ts=")) {
+                boolean hasConditionalHeader = ex.getRequestHeaders().containsKey("If-None-Match")
+                        || ex.getRequestHeaders().containsKey("If-Modified-Since");
+                if ((query != null && query.contains("ts=")) || hasConditionalHeader) {
                     ex.sendResponseHeaders(304, -1);
                     ex.close();
                     return;
@@ -92,6 +126,7 @@ class H2GatewayRoutesIntegrationTest {
         r.add("sonar.l10n.upstream-url", () -> "http://127.0.0.1:" + port);
         r.add("sonar.l10n.api-url", () -> "http://127.0.0.1:" + port);
         r.add("sonar.l10n.reload-interval-ms", () -> "600000");
+        r.add("sonar.l10n.max-transform-bytes", () -> "4096");
     }
 
     @AfterAll
@@ -109,14 +144,14 @@ class H2GatewayRoutesIntegrationTest {
     private JdbcClient jdbc;
 
     @Test
-    void routesKoreanTransformedAndPassthroughRequests() throws Exception {
+    void routesKoreanTransformedPassthroughAndAdminProtection() throws Exception {
         jdbc.sql("""
                 INSERT INTO rule_l10n_ko (rule_key, section_key, context_key, language, src_sha256, src_text, ko_text, status, sonar_version)
                 VALUES ('java:S100', '__name__', '', 'java', ?, 'Method names', '메서드 명명', 'TRANSLATED', '26.11')
                 """).param(HashUtils.sha256("Method names")).update();
 
         String blameSrc = "Missing blame information for {0} {1}. This may lead to some features not working correctly. Please check the analysis logs and refer to <a href=\"{2}\" rel=\"noopener noreferrer\" target=\"_blank\">the documentation</a>.";
-        String blameRegex = "(?s)^\\QMissing blame information for \\E(\\d++)\\Q \\E(.+?)\\Q. This may lead to some features not working correctly. Please check the analysis logs and refer to <a href=\"\\E([^\"]++)\\Q\" rel=\"noopener noreferrer\" target=\"_blank\">the documentation</a>.\\E$";
+        String blameRegex = new IssueTemplateCompiler().compileWarning("__analysis_warning__", blameSrc).matchRegex();
         jdbc.sql("""
                 INSERT INTO issue_msg_template_ko (rule_key, template_sha256, src_template, match_regex, ko_template, priority, status, sonar_version)
                 VALUES ('__analysis_warning__', ?, ?, ?, ?, 60, 'TRANSLATED', '26.11')
@@ -135,14 +170,49 @@ class H2GatewayRoutesIntegrationTest {
                 """).params(HashUtils.sha256("OK"), HashUtils.sha256("Frontend"), HashUtils.sha256("Setting A")).update();
 
         HttpClient http = HttpClient.newHttpClient();
+
+        // Direct loopback admin & actuator endpoints succeed; proxied forwarding headers are blocked with 403
         HttpResponse<String> reload = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/_l10n/reload"))
                 .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, reload.statusCode());
         assertTrue(reload.body().contains("\"uiMessages\":3"));
 
+        HttpResponse<String> healthDirect = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/actuator/health"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, healthDirect.statusCode());
+        assertTrue(healthDirect.body().contains("\"status\":\"UP\""));
+
+        HttpResponse<String> reloadProxied = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/_l10n/reload"))
+                .header("X-Forwarded-For", "198.51.100.10")
+                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, reloadProxied.statusCode());
+
+        HttpResponse<String> healthProxied = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/actuator/health"))
+                .header("X-Real-IP", "198.51.100.10")
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, healthProxied.statusCode());
+
+        HttpResponse<String> infoProxied = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/actuator/info"))
+                .header("Forwarded", "for=198.51.100.10")
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, infoProxied.statusCode());
+
+        HttpResponse<String> spoofedLoopbackForward = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/actuator/health"))
+                .header("X-Forwarded-For", "127.0.0.1")
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, spoofedLoopbackForward.statusCode());
+
+        // Conditional headers If-None-Match / If-Modified-Since are stripped on ko-l10n-index
         HttpResponse<String> l10nKo = http.send(HttpRequest.newBuilder()
-                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/l10n/index?locale=ko-KR"))
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/l10n/index?locale=ko-KR&ts=2099-01-01T00:00:00%2B0000"))
+                .header("If-None-Match", "\"stale-etag\"")
+                .header("If-Modified-Since", "Mon, 01 Jan 2024 00:00:00 GMT")
                 .GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, l10nKo.statusCode());
         assertTrue(l10nKo.body().contains("\"effectiveLocale\":\"ko\""));
@@ -150,12 +220,6 @@ class H2GatewayRoutesIntegrationTest {
         assertTrue(l10nKo.body().contains("\"fe.only\":\"프론트엔드\""));
         assertTrue(l10nKo.body().contains("\"property.a.name\":\"설정 A\""));
         assertTrue(l10nKo.body().contains("\"untranslated.key\":\"English only\""));
-
-        HttpResponse<String> l10nKoWithTs = http.send(HttpRequest.newBuilder()
-                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/l10n/index?locale=ko-KR&ts=2099-01-01T00:00:00%2B0000"))
-                .GET().build(), HttpResponse.BodyHandlers.ofString());
-        assertEquals(200, l10nKoWithTs.statusCode());
-        assertTrue(l10nKoWithTs.body().contains("\"effectiveLocale\":\"ko\""));
 
         HttpResponse<String> l10nEn = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/l10n/index?locale=en"))
@@ -169,6 +233,28 @@ class H2GatewayRoutesIntegrationTest {
                 .GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, l10nNoLocale.statusCode());
         assertTrue(l10nNoLocale.body().contains("\"effectiveLocale\":\"en\""));
+
+        // Non-2xx and non-JSON responses preserve Content-Type and body untouched; oversized bodies fail-open
+        HttpResponse<String> badStatus = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/show?rule=badstatus"))
+                .header("Accept-Language", "ko-KR").GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(502, badStatus.statusCode());
+        assertTrue(badStatus.headers().firstValue("Content-Type").orElse("").contains("text/html"));
+        assertTrue(badStatus.body().contains("Bad Gateway"));
+
+        HttpResponse<String> plainText = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/show?rule=plain"))
+                .header("Accept-Language", "ko-KR").GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, plainText.statusCode());
+        assertTrue(plainText.headers().firstValue("Content-Type").orElse("").contains("text/plain"));
+        assertEquals("plain text rule payload", plainText.body());
+
+        HttpResponse<String> oversized = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/show?rule=oversized"))
+                .header("Accept-Language", "ko-KR").GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, oversized.statusCode());
+        assertTrue(oversized.body().contains("Oversized X"));
+        assertFalse(oversized.body().contains("메서드 명명"));
 
         HttpResponse<String> ko = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/show?rule=java:S100"))

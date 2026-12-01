@@ -164,5 +164,38 @@ class HtmlRuleDomServiceTest {
         assertThat(service.extractFromHtml(sqlHtml, "sql")).isEmpty();
         assertThat(service.extractFromHtml("<pre>// Go comment\nfunc main(){}</pre>", "go"))
                 .extracting(SegmentItem::text).contains("Go comment");
+
+        // PHP snippet with explicit <?php and empty/blank/non-matching comment branches
+        assertThat(commentProcessor.extractCommentSpans(null, "java")).isEmpty();
+        assertThat(commentProcessor.extractCommentSpans("   ", "java")).isEmpty();
+        assertThat(service.extractFromHtml("<pre>&lt;?php\n// PHP explicit comment\n?&gt;</pre>", "php"))
+                .extracting(SegmentItem::text).contains("PHP explicit comment");
+        assertThat(service.extractFromHtml("<p>  <code>onlyCode</code>  </p><p>Plain `tick` with <code>c</code></p>", "java"))
+                .extracting(SegmentItem::text).contains("Plain `tick` with «E0»");
+
+        // Direct text node fallback when markers are missing in translation and blank/protected cases
+        String fallbackHtml = "<p>Direct alpha text <br> next</p>"
+                + "<div><span>---</span>123<a href=\"/x\"><code>a</code></a><a href=\"/y\">   </a></div>"
+                + "<p>Link <a href=\"/z\">inside</a> and <code>nested <b>tag</b></code></p>"
+                + "<p>   </p>";
+        Map<String, String> fallbackKo = Map.of(
+                HtmlRuleDomService.segmentId("body", "Direct alpha text «E0» next"), "누락된 마커",
+                HtmlRuleDomService.segmentId("body", "Direct alpha text"), "직접 알파 텍스트",
+                HtmlRuleDomService.segmentId("body", "next"), "   "
+        );
+        assertThat(service.reconstructHtml(fallbackHtml, "java", fallbackKo))
+                .contains("직접 알파 텍스트<br>");
+
+        assertThat(commentProcessor.replaceComments("// Keep untranslated line\n", "java", Map.of()))
+                .isEqualTo("// Keep untranslated line\n");
+        assertThat(commentProcessor.extractCommentSpans("   ", "php")).isEmpty();
+
+        // Trailing block close delimiter on separate line and trailing loose text
+        String trailingCloseCode = "<pre>/*\nMulti-line body\n   Still body */\nint a = 1; // 123</pre><div>\n  Loose tail text  \n</div>";
+        assertThat(service.extractFromHtml(trailingCloseCode, "java"))
+                .extracting(SegmentItem::text).contains("Loose tail text");
+        assertThat(service.reconstructHtml(trailingCloseCode, "java", Map.of(
+                HtmlRuleDomService.segmentId("body", "Loose tail text"), "느슨한 꼬리 텍스트"
+        ))).contains("\n  느슨한 꼬리 텍스트  \n");
     }
 }

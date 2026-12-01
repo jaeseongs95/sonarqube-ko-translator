@@ -1,6 +1,8 @@
 package io.github.jaeseongs95.sonarkotranslator.web;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -15,11 +17,14 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 class L10nAdminControllerTest {
 
     @Test
-    void allowsLoopbackAddressesAndRejectsExternalIp() {
+    void allowsDirectLoopbackAndRejectsExternalOrForwardedRequests() throws Exception {
         L10nCacheReader cacheReader = mock(L10nCacheReader.class);
         L10nCacheReloader cacheReloader = mock(L10nCacheReloader.class);
         CacheSnapshot snap = new CacheSnapshot(
@@ -50,7 +55,43 @@ class L10nAdminControllerTest {
 
         HttpServletRequest external = mock(HttpServletRequest.class);
         when(external.getRemoteAddr()).thenReturn("192.0.2.10");
-        ResponseEntity<Map<String, Object>> forbidden = controller.reload(external);
-        assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, controller.reload(external).getStatusCode());
+
+        assertFalse(LoopbackAccessFilter.isDirectLoopback(null));
+        assertTrue(LoopbackAccessFilter.isProtectedPath("/_l10n"));
+        assertTrue(LoopbackAccessFilter.isProtectedPath("/_l10n/reload"));
+        assertTrue(LoopbackAccessFilter.isProtectedPath("/actuator"));
+        assertTrue(LoopbackAccessFilter.isProtectedPath("/actuator/health"));
+        assertFalse(LoopbackAccessFilter.isProtectedPath("/api/rules/show"));
+
+        for (String header : List.of("Forwarded", "X-Forwarded-For", "X-Real-IP", "X-Forwarded-Host", "X-Forwarded-Proto", "Via")) {
+            MockHttpServletRequest proxied = new MockHttpServletRequest("POST", "/_l10n/reload");
+            proxied.setRemoteAddr("127.0.0.1");
+            proxied.addHeader(header, "203.0.113.5");
+            assertEquals(HttpStatus.FORBIDDEN, controller.reload(proxied).getStatusCode());
+        }
+
+        // Exercise LoopbackAccessFilter directly
+        LoopbackAccessFilter filter = new LoopbackAccessFilter();
+        MockHttpServletRequest nullUri = new MockHttpServletRequest();
+        nullUri.setRequestURI(null);
+        assertTrue(filter.shouldNotFilter(nullUri));
+
+        MockHttpServletRequest apiReq = new MockHttpServletRequest("GET", "/api/rules/show");
+        assertTrue(filter.shouldNotFilter(apiReq));
+
+        MockHttpServletRequest directFilterReq = new MockHttpServletRequest("GET", "/actuator/health");
+        directFilterReq.setRemoteAddr("127.0.0.1");
+        assertFalse(filter.shouldNotFilter(directFilterReq));
+        MockHttpServletResponse okResp = new MockHttpServletResponse();
+        filter.doFilter(directFilterReq, okResp, new MockFilterChain());
+        assertEquals(200, okResp.getStatus());
+
+        MockHttpServletRequest blockedFilterReq = new MockHttpServletRequest("GET", "/actuator/health");
+        blockedFilterReq.setRemoteAddr("127.0.0.1");
+        blockedFilterReq.addHeader("X-Real-IP", "198.51.100.7");
+        MockHttpServletResponse forbiddenResp = new MockHttpServletResponse();
+        filter.doFilter(blockedFilterReq, forbiddenResp, new MockFilterChain());
+        assertEquals(403, forbiddenResp.getStatus());
     }
 }

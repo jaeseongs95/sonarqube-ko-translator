@@ -6,6 +6,9 @@ import io.github.jaeseongs95.sonarkotranslator.transform.AnalysisWarningsPayload
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.attribute.ConstantValueAttribute;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.DirectMethodHandleDesc;
+import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -143,8 +146,89 @@ class WarningTemplateExtractorTest {
 
         assertThat(WarningTemplateExtractor.looksLikeWarningTemplate(null)).isFalse();
         assertThat(WarningTemplateExtractor.looksLikeWarningTemplate("too short")).isFalse();
+        assertThat(WarningTemplateExtractor.looksLikeWarningTemplate("W".repeat(651))).isFalse();
         assertThat(WarningTemplateExtractor.looksLikeWarningTemplate("Debug log with {} placeholder")).isFalse();
         assertThat(WarningTemplateExtractor.looksLikeWarningTemplate("SELECT * FROM users WHERE id = 1")).isFalse();
+        assertThat(WarningTemplateExtractor.looksLikeWarningTemplate("INSERT INTO table VALUES ('foo')")).isFalse();
         assertThat(WarningTemplateExtractor.looksLikeWarningTemplate("Property 'foo' set with bar")).isFalse();
+        assertThat(WarningTemplateExtractor.looksLikeWarningTemplate("Using pattern **/*.xml for coverage")).isFalse();
+        assertThat(WarningTemplateExtractor.looksLikeWarningTemplate("123 456 789 012 345 67890")).isFalse();
+
+        // Class referencing CeTaskMessages with non-warning helper call must yield zero templates
+        byte[] ceMentionNoCall = ClassFile.of().build(ClassDesc.of("org.example.NoWarn"), cb ->
+                cb.withMethod("noop", MethodTypeDesc.of(ClassDesc.ofDescriptor("V")), ClassFile.ACC_PUBLIC, mb -> mb
+                        .withCode(code -> {
+                            code.ldc("org/sonar/ce/task/log/CeTaskMessages");
+                            code.pop();
+                            code.ldc("Valid looking warning text with more than twenty characters.");
+                            code.invokevirtual(
+                                    ClassDesc.of("java.lang.String"),
+                                    "length",
+                                    MethodTypeDesc.of(ClassDesc.ofDescriptor("I"))
+                            );
+                            code.pop();
+                            code.return_();
+                        })));
+        Path noCallJar = tempDir.resolve("no-call.jar");
+        try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(noCallJar))) {
+            jos.putNextEntry(new JarEntry("org/example/NoWarn.class"));
+            jos.write(ceMentionNoCall);
+            jos.closeEntry();
+        }
+        assertThat(extractor.extractFromJar(noCallJar)).isEmpty();
+
+        // Synthetic class testing int constant field, makeConcatWithConstants, List.add miss, and CustomAnalysisWarnings owner
+        DirectMethodHandleDesc concatBsm = java.lang.constant.MethodHandleDesc.ofMethod(
+                DirectMethodHandleDesc.Kind.STATIC,
+                ClassDesc.of("java.lang.invoke.StringConcatFactory"),
+                "makeConcatWithConstants",
+                MethodTypeDesc.of(
+                        ClassDesc.of("java.lang.invoke.CallSite"),
+                        ClassDesc.of("java.lang.invoke.MethodHandles$Lookup"),
+                        ConstantDescs.CD_String,
+                        ClassDesc.of("java.lang.invoke.MethodType"),
+                        ConstantDescs.CD_String,
+                        ConstantDescs.CD_Object.arrayType()
+                )
+        );
+        byte[] indyWarn = ClassFile.of().build(ClassDesc.of("org.example.IndyWarn"), cb -> {
+            cb.withField("INT_CONST", ConstantDescs.CD_int, fb -> fb
+                    .withFlags(ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL)
+                    .with(ConstantValueAttribute.of(42)));
+            cb.withMethod("report", MethodTypeDesc.of(ClassDesc.ofDescriptor("V")), ClassFile.ACC_PUBLIC, mb -> mb
+                    .withCode(code -> {
+                        code.ldc("item");
+                        code.invokedynamic(DynamicCallSiteDesc.of(
+                                concatBsm,
+                                "makeConcatWithConstants",
+                                MethodTypeDesc.of(ConstantDescs.CD_String, ConstantDescs.CD_String),
+                                "Analysis skipped module \u0001 due to missing metadata.",
+                                Integer.valueOf(7)
+                        ));
+                        code.pop();
+                        code.aconst_null();
+                        code.ldc("dummy");
+                        code.invokeinterface(
+                                ClassDesc.of("java.util.List"),
+                                "add",
+                                MethodTypeDesc.of(ConstantDescs.CD_boolean, ConstantDescs.CD_Object)
+                        );
+                        code.pop();
+                        code.aconst_null();
+                        code.ldc("Fallback analyzer warning emitted here.");
+                        code.invokevirtual(
+                                ClassDesc.of("org.example.CustomAnalysisWarnings"),
+                                "addWarning",
+                                MethodTypeDesc.of(ClassDesc.ofDescriptor("V"), ConstantDescs.CD_String)
+                        );
+                        code.return_();
+                    }));
+        });
+        List<IssueTemplateSpec> indySpecs = extractor.extractFromClassBytes(indyWarn);
+        assertThat(indySpecs).extracting(IssueTemplateSpec::srcTemplate)
+                .containsExactlyInAnyOrder(
+                        "Analysis skipped module {0} due to missing metadata.",
+                        "Fallback analyzer warning emitted here."
+                );
     }
 }

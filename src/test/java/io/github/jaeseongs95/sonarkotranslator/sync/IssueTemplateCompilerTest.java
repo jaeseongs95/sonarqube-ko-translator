@@ -1,0 +1,144 @@
+package io.github.jaeseongs95.sonarkotranslator.sync;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+class IssueTemplateCompilerTest {
+
+    private final IssueTemplateCompiler compiler = new IssueTemplateCompiler();
+
+    @Test
+    void collapsesAdjacentPlaceholdersAndCompilesLinearPossessiveRegexes() {
+        IssueTemplateSpec collapsed = compiler.compile(
+                "php:S1996",
+                "There are {0}{1}{2}in this file; move all but one of them to other files."
+        );
+        assertThat(collapsed.srcTemplate())
+                .isEqualTo("There are {0}in this file; move all but one of them to other files.");
+        assertThat(collapsed.matchRegex()).doesNotContain("(.+?)");
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex(collapsed.matchRegex())).isTrue();
+
+        Pattern compiled = Pattern.compile(collapsed.matchRegex());
+        Matcher valid = compiled.matcher("There are 3 classes in this file; move all but one of them to other files.");
+        assertThat(valid.matches()).isTrue();
+        assertThat(valid.group(1)).isEqualTo("3 classes ");
+
+        long t0 = System.nanoTime();
+        String adversarial = "There are " + "X ".repeat(1000) + "unmatched";
+        assertThat(compiled.matcher(adversarial).matches()).isFalse();
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+        assertThat(elapsedMs).isLessThan(50L);
+    }
+
+    @Test
+    void validatesIsLinearSafeRegexBranches() {
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex(null)).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("   ")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix (.+?) suffix$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix (.*?) suffix$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix (.+) suffix$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix (.*) suffix$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\Q(.+?)\\E (\\d++)$")).isTrue();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix \\Q(.+?)\\E$")).isTrue();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\Qunclosed literal")).isTrue();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Tail placeholder %s")).isTrue();
+    }
+
+    @Test
+    void handlesSpecialDelimiterCharsTailAndDigitsMergeInCompiledRegex() {
+        IssueTemplateSpec spec = compiler.compile("java:S1", "Replace %s]with %s-and %s^end and %s[opt.");
+        Pattern p = Pattern.compile(spec.matchRegex());
+        Matcher m = p.matcher("Replace alpha]with beta-and gamma^end and delta[opt.");
+        assertThat(m.matches()).isTrue();
+        assertThat(m.group(1)).isEqualTo("alpha");
+        assertThat(m.group(2)).isEqualTo("beta");
+        assertThat(m.group(3)).isEqualTo("gamma");
+        assertThat(m.group(4)).isEqualTo("delta");
+
+        IssueTemplateSpec tail = compiler.compile("java:TAIL", "Document %s");
+        assertThat(tail.matchRegex()).endsWith("(.++)$");
+        Matcher tm = Pattern.compile(tail.matchRegex()).matcher("Document anything here");
+        assertThat(tm.matches()).isTrue();
+        assertThat(tm.group(1)).isEqualTo("anything here");
+
+        IssueTemplateSpec digitsMerge = compiler.compile("java:DM", "Found %d%d items.");
+        assertThat(digitsMerge.matchRegex()).contains("(\\d++)");
+        IssueTemplateSpec mixedMerge = compiler.compile("java:MM", "Found %d%s items.");
+        assertThat(mixedMerge.matchRegex()).doesNotContain("(\\d++)");
+
+        // Unmatched quotes and backslash delimiter escape + prefix placeholder
+        IssueTemplateSpec backslashAndUnmatchedQuotes = compiler.compile(
+                "java:Q1",
+                "%s\\%s with \"%s unmatched '%s and `%s end."
+        );
+        assertThat(backslashAndUnmatchedQuotes.matchRegex())
+                .contains("([^\\\\]++)")
+                .doesNotContain("([^\"]++)");
+
+        IssueTemplateSpec charClassEscapes = compiler.compile(
+                "java:CC",
+                "Pick %s]%s[%s-%s^%s end."
+        );
+        Matcher ccm = Pattern.compile(charClassEscapes.matchRegex()).matcher("Pick a]b[c-d^e end.");
+        assertThat(ccm.matches()).isTrue();
+        assertThat(ccm.group(1)).isEqualTo("a");
+        assertThat(ccm.group(4)).isEqualTo("d");
+        assertThat(ccm.group(5)).isEqualTo("e");
+
+        // Multi-line warning middle literal followed by another placeholder and inline newline stopLit
+        IssueTemplateSpec multiMiddle = compiler.compileWarning(
+                "__analysis_warning__",
+                "Line one %s\nline two before %s mid\nnext %s end."
+        );
+        Matcher mm = Pattern.compile(multiMiddle.matchRegex())
+                .matcher("Line one alpha\nline two before beta mid\nnext gamma end.");
+        assertThat(mm.matches()).isTrue();
+        assertThat(mm.group(1)).isEqualTo("alpha");
+        assertThat(mm.group(2)).isEqualTo("beta");
+        assertThat(mm.group(3)).isEqualTo("gamma");
+    }
+
+    @Test
+    void allSeedTemplatesAreLinearSafeAndRejectAdversarialInputsInLinearTime() throws Exception {
+        Path seedPath = Path.of("seed/issue_msg_template_ko.jsonl.gz");
+        assertThat(seedPath).exists();
+        ObjectMapper mapper = new ObjectMapper();
+        Set<String> distinctRules = new HashSet<>();
+        int rowCount = 0;
+        String adversarial = "A".repeat(2000) + "!";
+
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                new GZIPInputStream(Files.newInputStream(seedPath)), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.isBlank()) {
+                    continue;
+                }
+                JsonNode node = mapper.readTree(line);
+                String ruleKey = node.get("rule_key").asString();
+                String rx = node.get("match_regex").asString();
+                distinctRules.add(ruleKey);
+                rowCount++;
+                assertThat(IssueTemplateCompiler.isLinearSafeRegex(rx))
+                        .as("Template for %s must be linear-safe", ruleKey)
+                        .isTrue();
+                assertThat(Pattern.compile(rx).matcher(adversarial).matches()).isFalse();
+            }
+        }
+        assertThat(rowCount).isEqualTo(2935);
+        assertThat(distinctRules).hasSize(1835);
+    }
+}

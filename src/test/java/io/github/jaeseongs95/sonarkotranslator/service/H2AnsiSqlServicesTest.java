@@ -59,6 +59,7 @@ import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -83,7 +84,7 @@ class H2AnsiSqlServicesTest {
     }
 
     @Test
-    void exercisesCacheSeedPluginJarAndSyncOnInMemoryAnsiSql(@TempDir Path tempDir) throws Exception {
+    void exercisesCacheSeedAndSyncPipelineOnInMemoryAnsiSql(@TempDir Path tempDir) throws Exception {
         String id = UUID.randomUUID().toString().replace("-", "");
         JdbcTemplate tpl = initSchema("l10n_" + id);
         JdbcClient jdbc = JdbcClient.create(tpl.getDataSource());
@@ -153,10 +154,12 @@ class H2AnsiSqlServicesTest {
         tpl.update("""
                 INSERT INTO issue_msg_template_ko (rule_key, template_sha256, src_template, match_regex, ko_template, priority, status, sonar_version)
                 VALUES ('java:S9428', ?, 'Make this MessageDigest a local variable.', ?, '템플릿 번역', 50, 'TRANSLATED', '26.11'),
-                       ('java:BAD', ?, 'Bad regex', ?, '잘못된 정규식', 90, 'TRANSLATED', '26.11')
+                       ('java:BAD', ?, 'Bad regex', ?, '잘못된 정규식', 90, 'TRANSLATED', '26.11'),
+                       ('java:UNSAFE', ?, 'Unsafe {0}', ?, '안전하지 않은 $1', 95, 'TRANSLATED', '26.11')
                 """,
                 HashUtils.sha256("Make this MessageDigest a local variable."), tplRegex,
-                HashUtils.sha256("Bad regex"), badRegex);
+                HashUtils.sha256("Bad regex"), badRegex,
+                HashUtils.sha256("Unsafe {0}"), "^Unsafe (.+?)$");
         seedArchiveService.exportSeed(seedDir);
         seedArchiveService.importSeed(seedDir); // MATCHED path
         tpl.update("DELETE FROM ui_l10n_ko");
@@ -165,7 +168,7 @@ class H2AnsiSqlServicesTest {
         seedArchiveService.importSeed(seedDir); // NOT MATCHED path
         assertEquals(4, tpl.queryForObject("SELECT COUNT(*) FROM ui_l10n_ko WHERE status='TRANSLATED'", Integer.class));
         assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM rule_l10n_ko WHERE status='TRANSLATED'", Integer.class));
-        assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_template_ko WHERE status='TRANSLATED'", Integer.class));
+        assertEquals(3, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_template_ko WHERE status='TRANSLATED'", Integer.class));
 
         // 2. L10nCacheService coverage (rules, dashboards, uiMessages, issueMessages, templates)
         L10nCacheService cache = new L10nCacheService(jdbc);
@@ -177,6 +180,9 @@ class H2AnsiSqlServicesTest {
         assertEquals("설정 A", snap1.uiMessages().get("property.a.name"));
         assertEquals("대시보드1", snap1.dashboards().get("dashboard.d1.name"));
         assertFalse(snap1.uiMessages().containsKey("dashboard.d1.name"));
+        assertFalse(snap1.issueTemplates().containsKey("java:UNSAFE"));
+        assertFalse(snap1.issueTemplates().containsKey("java:BAD"));
+        assertTrue(snap1.issueTemplates().containsKey("java:S9428"));
         assertFalse(cache.reload(false));
         cache.scheduledReload();
 
@@ -184,7 +190,10 @@ class H2AnsiSqlServicesTest {
         when(brokenJdbc.sql(anyString())).thenThrow(new IllegalStateException("db down"));
         L10nCacheService failingCache = new L10nCacheService(brokenJdbc);
         failingCache.onReady();
+        assertTrue(failingCache.snapshot().isEmpty());
         failingCache.scheduledReload();
+        assertTrue(failingCache.snapshot().isEmpty());
+        assertThrows(IllegalStateException.class, () -> failingCache.reload(true));
 
         // 4. Sync package full DIP flow (fake ContainerBridge + RestSonarApiClient + JdbcSonarRuleSourceReader + SyncTasks)
         HttpServer apiServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -197,7 +206,7 @@ class H2AnsiSqlServicesTest {
                 }
             });
             apiServer.createContext("/api/l10n/index", ex -> {
-                byte[] b = "{\"messages\":{\"core.ok\":\"확인\"}}".getBytes(StandardCharsets.UTF_8);
+                byte[] b = "{\"messages\":{\"core.ok\":\"확인\",\"property.category.Known\":\"알려짐\"}}".getBytes(StandardCharsets.UTF_8);
                 ex.sendResponseHeaders(200, b.length);
                 try (OutputStream os = ex.getResponseBody()) {
                     os.write(b);
@@ -249,6 +258,18 @@ class H2AnsiSqlServicesTest {
                 jos.putNextEntry(new JarEntry("dashboards/builtins/manifest.json"));
                 jos.write("{}".getBytes(StandardCharsets.UTF_8));
                 jos.closeEntry();
+
+                jos.putNextEntry(new JarEntry("dashboards/builtins/d_empty.json"));
+                jos.write("{\"key\":\"\",\"name\":\"Skip\"}".getBytes(StandardCharsets.UTF_8));
+                jos.closeEntry();
+
+                jos.putNextEntry(new JarEntry("dashboards/builtins/d_nolayout.json"));
+                jos.write("{\"key\":\"d2\",\"name\":\"\",\"description\":\"\"}".getBytes(StandardCharsets.UTF_8));
+                jos.closeEntry();
+
+                jos.putNextEntry(new JarEntry("dashboards/builtins/d_emptysec.json"));
+                jos.write("{\"key\":\"d3\",\"name\":\"D3\",\"layout\":\"{\\\"children\\\":[{\\\"key\\\":\\\"\\\"}]}\"}".getBytes(StandardCharsets.UTF_8));
+                jos.closeEntry();
             }
             Path mockJavaPluginJar = tempDir.resolve("sonar-java-plugin-8.46.jar");
             try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(mockJavaPluginJar))) {
@@ -284,7 +305,7 @@ class H2AnsiSqlServicesTest {
                 jos.closeEntry();
             }
             Path settingsFile = tempDir.resolve("settings.json");
-            Files.writeString(settingsFile, "[{\"key\":\"s1\",\"category\":\"General\",\"name\":\"Set 1\",\"description\":\"Desc 1\"}]");
+            Files.writeString(settingsFile, "[{\"key\":\"s1\",\"category\":\"General\",\"name\":\"Set 1\",\"description\":\"Desc 1\"},{\"key\":\"s1\",\"category\":\"\",\"name\":\"Dup\",\"description\":\"Dup\"},{\"key\":\"s2\",\"category\":\"Known\",\"name\":\"\",\"description\":\"\"}]");
 
             L10nAppProperties syncProps = new L10nAppProperties();
             syncProps.setApiUrl("http://127.0.0.1:" + apiPort);
@@ -293,9 +314,9 @@ class H2AnsiSqlServicesTest {
             syncProps.setSonarDbPassword("");
             syncProps.setWorkDir(workDir.toString());
 
-            @SuppressWarnings("unchecked")
-            ObjectProvider<RestClient.Builder> emptyBuilderProvider = mock(ObjectProvider.class);
-            when(emptyBuilderProvider.getIfAvailable(org.mockito.ArgumentMatchers.any())).thenReturn(RestClient.builder());
+            DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
+            beanFactory.registerSingleton("restClientBuilder", RestClient.builder());
+            ObjectProvider<RestClient.Builder> emptyBuilderProvider = beanFactory.getBeanProvider(RestClient.Builder.class);
 
             DockerContainerBridge realBridge = new DockerContainerBridge(syncProps);
             ContainerBridge fakeBridge = new ContainerBridge() {
@@ -334,10 +355,10 @@ class H2AnsiSqlServicesTest {
             SyncService sync = new SyncService(
                     apiClient,
                     List.of(
-                            new RulesSyncTask(ruleReader, jdbc, diffExecutor),
-                            new IssuesSyncTask(issueReader, jdbc, diffExecutor),
-                            new IssueTemplatesSyncTask(fakeBridge, templateExtractor, jdbc, diffExecutor),
-                            new AnalysisWarningsSyncTask(fakeBridge, warningExtractor, jdbc, diffExecutor),
+                            new RulesSyncTask(ruleReader, diffExecutor),
+                            new IssuesSyncTask(issueReader, diffExecutor),
+                            new IssueTemplatesSyncTask(fakeBridge, templateExtractor, diffExecutor),
+                            new AnalysisWarningsSyncTask(fakeBridge, warningExtractor, diffExecutor),
                             new DashboardsSyncTask(fakeBridge, mapper, syncStore),
                             new SettingsSyncTask(apiClient, mapper, syncStore),
                             new UiSyncTask(fakeBridge, apiClient, jsParser, syncStore)
@@ -377,6 +398,10 @@ class H2AnsiSqlServicesTest {
             mapper.writeValue(translatedIssues.toFile(), Map.of(
                     "issue:java:S100|" + msgHash, "\"FOO\" 필드의 이름을 주의해서 변경하세요.",
                     "tpl:java:S100|" + tplHash, "\"$1\" 필드의 이름을 주의해서 변경하세요.",
+                    "issue:blank", "   ",
+                    "issue:no_sep", "val",
+                    "issue:|missing_rule", "val",
+                    "issue:missing_sha|", "val",
                     "other:ignored", "skip"
             ));
             assertTrue(issueTranslationService.importIssues(translatedIssues) >= 2);
@@ -404,6 +429,28 @@ class H2AnsiSqlServicesTest {
             sync.syncAll("settings", tempDir.resolve("nonexistent.json").toString());
             assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM ui_l10n_ko WHERE status='DEPRECATED'", Integer.class));
             assertEquals(1, tpl.queryForObject("SELECT COUNT(*) FROM rule_l10n_ko WHERE status='DEPRECATED'", Integer.class));
+
+            // Exercise issue message and template deprecation/reactivation lifecycle
+            try (var conn = DriverManager.getConnection(srcDbUrl, "sa", "");
+                 Statement st = conn.createStatement()) {
+                st.execute("DELETE FROM issues WHERE kee = 'i1'");
+            }
+            sync.syncAll("issues", null);
+            assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_ko WHERE status='DEPRECATED'", Integer.class));
+
+            try (var conn = DriverManager.getConnection(srcDbUrl, "sa", "");
+                 Statement st = conn.createStatement()) {
+                st.execute("INSERT INTO issues VALUES ('i1','u1','Rename field \"FOO\" carefully.')");
+            }
+            sync.syncAll("issues", null);
+            assertEquals(1, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_ko WHERE status='TRANSLATED'", Integer.class));
+
+            tpl.update("UPDATE issue_msg_template_ko SET status = 'DEPRECATED' WHERE rule_key = 'java:S100'");
+            sync.syncAll("issue-templates", null);
+            assertEquals(1, tpl.queryForObject(
+                    "SELECT COUNT(*) FROM issue_msg_template_ko WHERE rule_key = 'java:S100' AND status = 'TRANSLATED'",
+                    Integer.class
+            ));
 
             // DockerContainerBridge path resolution and process execution branches
             String absDocker = tempDir.resolve("docker").toAbsolutePath().toString();
