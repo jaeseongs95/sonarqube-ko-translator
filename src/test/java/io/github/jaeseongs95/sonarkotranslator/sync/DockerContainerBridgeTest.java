@@ -50,10 +50,16 @@ class DockerContainerBridgeTest {
         assertThatThrownBy(() -> DockerContainerBridge.validateContainerPath("/opt/bad\npath"))
                 .isInstanceOf(IllegalArgumentException.class);
 
+        assertThatThrownBy(() -> DockerContainerBridge.validateContainerName(null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> bridge.exec(null))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> bridge.exec("   "))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DockerContainerBridge(props, Duration.ofSeconds(5), 0))
                 .isInstanceOf(IllegalArgumentException.class);
+        DockerContainerBridge nullTimeoutBridge = new DockerContainerBridge(props, null, 1024);
+        assertThat(nullTimeoutBridge.resolveContainerName()).isEqualTo("sonarqube_26.11-prod");
     }
 
     @Test

@@ -73,6 +73,11 @@ class IssueTemplateCompilerTest {
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^((?:(?!\\Runclosed)$")).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^$")).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\R")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^abc\\$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^([^abc$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^([^\\$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^((?:(?!\\Qabc\\E)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\Qabc\\E\\Qunclosed$")).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^abc\\R$")).isTrue();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\Q(.+?)\\E (\\d++)$")).isTrue();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix \\Q(.+?)\\E$")).isTrue();

@@ -129,7 +129,16 @@ class L10nAdminControllerTest {
         assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/../actuator/health"));
         assertEquals("/_l10n/reload", LoopbackAccessFilter.normalizePath("\\_l10n\\reload"));
         assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/ACTUATOR/health"));
+        assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/%252561ctuator/health"));
+        assertEquals("/_l10n", LoopbackAccessFilter.normalizePath("/_l10n#frag"));
+        assertEquals("/%", LoopbackAccessFilter.normalizePath("/%"));
+        assertEquals("/%6z/api", LoopbackAccessFilter.normalizePath("/%6Z/api"));
         assertEquals("/%zz/api/rules", LoopbackAccessFilter.normalizePath("/%ZZ/api/rules"));
+
+        MockHttpServletRequest servletSplitReq = new MockHttpServletRequest("GET", "/");
+        servletSplitReq.setServletPath("/actuator");
+        servletSplitReq.setPathInfo("/health");
+        assertTrue(LoopbackAccessFilter.isProtectedRequest(servletSplitReq));
 
         for (String protectedVariant : List.of(
                 "/_l10n;a=1/reload",

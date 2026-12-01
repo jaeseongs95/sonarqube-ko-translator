@@ -52,24 +52,22 @@ public class IssueTemplateCompiler {
             }
             i = next;
         }
-        return i == endLimit;
+        return true;
     }
 
     private static int consumeBodyAtom(String regex, int i, int endLimit) {
         char ch = regex.charAt(i);
         if (ch == '\\') {
             if (regex.startsWith("\\Q", i)) {
-                int next = consumeQuotedLiteral(regex, i);
-                return next > 0 && next <= endLimit ? next : -1;
+                return consumeQuotedLiteral(regex, i);
             }
             if (regex.startsWith("\\R", i)) {
-                return i + 2 <= endLimit ? i + 2 : -1;
+                return i + 2;
             }
             return (i + 1 < endLimit && isAllowedEscapedLiteral(regex.charAt(i + 1))) ? i + 2 : -1;
         }
         if (ch == '(') {
-            int next = consumeSafeGroup(regex, i);
-            return (next > i && next <= endLimit) ? next : -1;
+            return consumeSafeGroup(regex, i);
         }
         return isRegexMeta(ch) ? -1 : i + 1;
     }
@@ -142,8 +140,7 @@ public class IssueTemplateCompiler {
     }
 
     private static boolean isAllowedCharClassEscape(char c) {
-        return c == 'r' || c == 'n' || c == 't'
-                || c == '\\' || c == ']' || c == '[' || c == '^' || c == '-';
+        return "rnt\\][^-".indexOf(c) >= 0;
     }
 
     private static boolean isAllowedEscapedLiteral(char c) {

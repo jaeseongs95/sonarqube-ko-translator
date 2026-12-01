@@ -129,13 +129,7 @@ public class DockerContainerBridge implements ContainerBridge {
             }
         });
         boolean finished = p.waitFor(commandTimeout.toMillis(), TimeUnit.MILLISECONDS);
-        if (outputExceeded.get()) {
-            p.destroyForcibly();
-            reader.join(1000);
-            throw new IllegalStateException(
-                    failurePrefix + ": output exceeded maximum allowed bytes (" + maxOutputBytes + ")");
-        }
-        if (!finished) {
+        if (!finished || outputExceeded.get()) {
             p.destroyForcibly();
             reader.join(1000);
             if (outputExceeded.get()) {
