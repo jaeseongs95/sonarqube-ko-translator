@@ -31,5 +31,5 @@ Security updates are provided for the release lines listed below. Operators runn
 
 ## Scope Notes
 
-- **In scope**: Reverse-proxy routing and JSON/HTML payload transformation, loopback access control on `/_l10n/reload`, CLI `sync` / `import` / `export` handling, and official release JAR and seed archive integrity (`SHA256SUMS.txt`).
+- **In scope**: Reverse-proxy routing and bounded JSON/HTML payload transformation (`SONAR_L10N_MAX_TRANSFORM_BYTES`), direct-loopback access control on `/_l10n/**` and `/actuator/**`, CLI `sync` / `import` / `export` handling, and official release JAR and seed archive integrity (`SHA256SUMS.txt`).
 - **Out of scope**: Unsupported `1.x` releases, user-modified builds, vulnerabilities originating inside upstream SonarQube or third-party analyzer plugins, and external TLS reverse-proxy misconfigurations outside this repository.

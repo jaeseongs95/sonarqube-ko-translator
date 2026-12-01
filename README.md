@@ -127,6 +127,7 @@ Expected health output includes `{"status":"UP"}` and the l10n response starts w
 | `SPRING_DATASOURCE_PASSWORD` | Yes | — | Database password for `sonar_l10n_ko` |
 | `SPRING_SQL_INIT_MODE` | No | `always` | Controls automatic `schema.sql` initialization (`always` or `never`) |
 | `SONAR_L10N_RELOAD_INTERVAL_MS` | No | `60000` | Scheduled in-memory cache refresh interval in milliseconds |
+| `SONAR_L10N_MAX_TRANSFORM_BYTES` | No | `33554432` | Maximum upstream JSON body size in bytes buffered for transformation (larger payloads pass through untouched) |
 | `SONAR_L10N_API_URL` | No | `http://127.0.0.1:9001` | SonarQube API base URL (CLI `sync` only) |
 | `SONAR_L10N_SONAR_DB_URL` | No | `jdbc:postgresql://127.0.0.1:5433/sonarqube` | Read-only SonarQube database JDBC URL (CLI `sync` only) |
 | `SONAR_L10N_SONAR_DB_USERNAME` | No | `${SPRING_DATASOURCE_USERNAME}` | Read-only SonarQube database username (CLI `sync` only) |
@@ -160,7 +161,8 @@ curl -X POST http://127.0.0.1:9000/_l10n/reload
 ## Security Model
 
 - Binds to loopback (`127.0.0.1:9000`) by default; place behind a TLS-terminating reverse proxy when exposing externally.
-- `POST /_l10n/reload` accepts requests only from loopback addresses (`127.0.0.1`, `::1`); non-loopback callers receive `403 Forbidden`.
+- `/_l10n/**` (including `POST /_l10n/reload`) and `/actuator/**` accept only direct loopback callers (`127.0.0.1`, `::1`, `0:0:0:0:0:0:0:1`) without reverse-proxy forwarding headers; all other requests receive `403 Forbidden`.
+- Enforces `SONAR_L10N_MAX_TRANSFORM_BYTES` (default `33554432` bytes) on buffered JSON transformations so oversized upstream payloads pass through untouched.
 - Operates completely offline at runtime with zero outbound API calls or external telemetry.
 - Uses a fail-open pipeline so non-Korean requests and unmatched payloads pass through from upstream SonarQube unmodified.
 - Keep database credentials in a mode-`600` `.env` file; optional `sync` operations only perform read-only queries against the SonarQube database.

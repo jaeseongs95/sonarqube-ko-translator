@@ -69,6 +69,6 @@ EXTRACTED_SEGMENTS total=120 title=10 body=95 comment=15 uniqueHashes=40 fileSiz
 RECONSTRUCTED hashes=40 status=[TRANSLATED=30840]
 EXTRACTED_ISSUES total=15 exact=5 templates=10 fileSize=2048
 IMPORTED_ISSUES exact=5 templates=10
-EXPORTED ui=9392 (816352B) rules=30840 (7695432B) issueTemplates=2935 (329864B)
+EXPORTED ui=9392 (816352B) rules=30840 (7695432B) issueTemplates=2935 (333475B)
 IMPORTED_SEED ui=9392 rules=30840 issueTemplates=2935
 ```

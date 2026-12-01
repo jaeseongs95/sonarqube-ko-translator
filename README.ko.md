@@ -127,6 +127,7 @@ curl -s "http://127.0.0.1:9000/api/l10n/index?locale=ko" | head -c 120
 | `SPRING_DATASOURCE_PASSWORD` | 예 | — | `sonar_l10n_ko` 데이터베이스 비밀번호 |
 | `SPRING_SQL_INIT_MODE` | 아니오 | `always` | `schema.sql` 자동 실행 여부 (`always` 또는 `never`) |
 | `SONAR_L10N_RELOAD_INTERVAL_MS` | 아니오 | `60000` | 인메모리 캐시 주기적 갱신 간격(밀리초) |
+| `SONAR_L10N_MAX_TRANSFORM_BYTES` | 아니오 | `33554432` | 응답 변환을 위해 버퍼링하는 최대 JSON 본문 크기(바이트; 초과 시 원문 통과) |
 | `SONAR_L10N_API_URL` | 아니오 | `http://127.0.0.1:9001` | SonarQube API 기본 URL (`sync` CLI 전용) |
 | `SONAR_L10N_SONAR_DB_URL` | 아니오 | `jdbc:postgresql://127.0.0.1:5433/sonarqube` | SonarQube DB 읽기 전용 JDBC URL (`sync` CLI 전용) |
 | `SONAR_L10N_SONAR_DB_USERNAME` | 아니오 | `${SPRING_DATASOURCE_USERNAME}` | SonarQube DB 읽기 전용 사용자명 (`sync` CLI 전용) |
@@ -160,7 +161,8 @@ curl -X POST http://127.0.0.1:9000/_l10n/reload
 ## 보안 모델
 
 - 기본값으로 루프백(`127.0.0.1:9000`)에만 바인딩하며, 외부 공개 시에는 TLS 종료 리버스 프록시 뒤에 배치합니다.
-- `POST /_l10n/reload`는 루프백 주소(`127.0.0.1`, `::1`) 요청만 허용하며, 외부 주소 호출에는 `403 Forbidden`을 반환합니다.
+- `/_l10n/**`(`POST /_l10n/reload` 포함)와 `/actuator/**`는 프록시 전달 헤더가 없는 직접 루프백 주소(`127.0.0.1`, `::1`, `0:0:0:0:0:0:0:1`) 호출만 허용하며, 그 외 요청에는 `403 Forbidden`을 반환합니다.
+- 응답 변환 시 `SONAR_L10N_MAX_TRANSFORM_BYTES`(기본값 `33554432`바이트) 상한을 적용해 초과하는 업스트림 본문은 원문 그대로 통과시킵니다.
 - 런타임 중 외부 네트워크 API 호출이나 원격 텔레메트리 없이 완전 오프라인으로 동작합니다.
 - Fail-open 파이프라인을 적용해 비한국어 요청과 미매칭 응답은 업스트림 SonarQube 원문을 변경 없이 전달합니다.
 - DB 자격증명은 `chmod 600` 권한의 `.env` 파일로 격리하며, 선택적 `sync` 작업도 SonarQube DB에 대해 읽기 전용 조회만 수행합니다.

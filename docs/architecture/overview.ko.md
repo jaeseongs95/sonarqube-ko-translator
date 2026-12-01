@@ -30,7 +30,7 @@ flowchart LR
 
 1. **번들 오버레이 라우트 (`ko-l10n-index`)**: `GET /api/l10n/index` 중 쿼리 파라미터 `locale`이 `(?i)^ko([_-].*)?$`와 일치할 때만 동작합니다. 본문 재작성을 위해 `Accept-Encoding` 헤더를 제거하고, 프록시 캐시 갱신 이후 브라우저가 구버전 `304 Not Modified` 캐시를 받지 않도록 `ts` 파라미터를 제거합니다. `?locale=en` 요청은 이 라우트를 타지 않고 영문 원문을 그대로 받습니다.
 2. **헤더 기반 변환 라우트 (`ko-l10n-transform`)**: 규칙·이슈·핫스팟·대시보드·CE 분석 경고 엔드포인트의 `GET` 요청 중 `Accept-Language`가 `(?i).*ko.*`와 일치할 때만 응답을 치환합니다. 자동화 스캐너나 영문 API 클라이언트는 원문 그대로 응답을 받습니다.
-3. **Fail-open 파이프라인 (`ResponseTransformService`)**: 등록된 `ApiPayloadTransformer` 전략 빈들을 순회해 경로에 맞는 변환기를 실행합니다(개방-폐쇄 원칙). 비JSON 본문, 빈 스냅샷, 예외 발생 시 업스트림 원문을 그대로 반환합니다.
+3. **Fail-open 파이프라인 (`ResponseTransformService`)**: `SONAR_L10N_MAX_TRANSFORM_BYTES`(기본값 `33554432`바이트) 상한 내의 JSON 본문을 등록된 `ApiPayloadTransformer` 전략 빈들을 순회해 변환합니다(개방-폐쇄 원칙). 비JSON 본문, 상한 초과 응답, 빈 스냅샷, 예외 발생 시 업스트림 원문을 그대로 반환합니다.
 
 ## 로컬라이징 파이프라인
 
@@ -62,7 +62,8 @@ flowchart LR
 ## 신뢰 경계
 
 - **기본 루프백 바인딩**: 프록시는 기본으로 `127.0.0.1:9000`에 바인딩되며 외부 노출 시 앞단 TLS 역프록시가 인증서 종료를 담당합니다.
-- **관리 엔드포인트 격리**: `POST /_l10n/reload`는 소켓 원격 주소를 검증해 루프백이 아닌 요청에 `403 Forbidden`을 반환합니다.
+- **관리 및 Actuator 엔드포인트 격리**: `/_l10n/**`(`POST /_l10n/reload` 포함)와 `/actuator/**`는 Tomcat 밸브 및 서블릿 필터 계층에서 정규화된 경로 비교, 실제 소켓 원격 주소 검증, 프록시 전달 헤더 차단을 통해 비루프백·프록시 경유 요청에 `403 Forbidden`을 반환합니다.
+- **응답 버퍼링 상한**: `GatewayRoutesConfig`는 `SONAR_L10N_MAX_TRANSFORM_BYTES`(기본값 `33554432`바이트) 상한 내에서만 JSON 본문을 인메모리 버퍼링하고, 초과 응답은 원문 스트림 그대로 통과시킵니다.
 - **런타임 외부 통신 차단**: 번역 응답은 로컬 PostgreSQL과 인메모리 스냅샷만 사용하며 외부 번역 API를 호출하지 않습니다.
 - **자격증명 및 데이터 격리**: DB 자격증명은 `chmod 600` `.env` 파일에 보관하고, 선택적 `sync`는 SonarQube DB를 읽기 전용으로만 조회하며, `export-seed`는 프로젝트 고유 문자열 노출을 막기 위해 `issue_msg_ko`를 공개 시드에서 제외합니다.
 
@@ -70,4 +71,4 @@ flowchart LR
 
 - **플러그인 대신 프록시 방식 채택**: 추가 JVM 프로세스 하나를 운영하는 대신 SonarQube 플러그인 ABI 종속성과 라이선스 결합을 제거했습니다.
 - **`issue.effort` 의도적 원문 유지**: SonarQube 웹 UI가 `5 min`, `10 min` 같은 작업량을 `/[a-zA-Z]+/g` 정규식으로 직접 파싱하므로 단위 유실을 막기 위해 원문을 유지하고 `work_duration.*` UI 레이블만 한국어화합니다.
-- **아키텍처 결정 기록**: [ADR 목차](decisions/README.ko.md)에서 [ADR-0001](decisions/0001-plugin-free-reverse-proxy.md), [ADR-0002](decisions/0002-two-tier-issue-and-warning-templates.md), [ADR-0003](decisions/0003-strict-ansi-sql-and-proven-parsers.md)의 상세 배경을 확인할 수 있습니다.
+- **아키텍처 결정 기록**: [ADR 목차](decisions/README.ko.md)에서 [ADR-0001](decisions/0001-plugin-free-reverse-proxy.ko.md), [ADR-0002](decisions/0002-two-tier-issue-and-warning-templates.ko.md), [ADR-0003](decisions/0003-strict-ansi-sql-and-proven-parsers.ko.md)의 상세 배경을 확인할 수 있습니다.

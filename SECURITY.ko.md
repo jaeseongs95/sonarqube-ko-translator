@@ -31,5 +31,5 @@
 
 ## 적용 범위 안내
 
-- **적용 범위**: 리버스 프록시 라우팅 및 JSON/HTML 응답 변환, `/_l10n/reload` 루프백 접근 제어, CLI `sync`·`import`·`export` 처리, 공식 릴리즈 JAR 및 시드 아카이브 무결성(`SHA256SUMS.txt`)
+- **적용 범위**: 리버스 프록시 라우팅 및 크기 제한 기반 JSON/HTML 응답 변환(`SONAR_L10N_MAX_TRANSFORM_BYTES`), `/_l10n/**`·`/actuator/**` 직접 루프백 접근 제어, CLI `sync`·`import`·`export` 처리, 공식 릴리즈 JAR 및 시드 아카이브 무결성(`SHA256SUMS.txt`)
 - **적용 제외**: 지원 종료된 `1.x` 버전, 사용자가 임의로 수정한 빌드, 업스트림 SonarQube 서버 또는 서드파티 분석기 플러그인 자체 결함, 본 저장소 외부의 TLS 리버스 프록시 설정 오류

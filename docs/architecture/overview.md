@@ -30,7 +30,7 @@ flowchart LR
 
 1. **Bundle overlay route (`ko-l10n-index`)**: Matches `GET /api/l10n/index` only when the `locale` query parameter matches `(?i)^ko([_-].*)?$`. It strips `Accept-Encoding` (so response bodies can be decoded and rewritten cleanly) and removes the `ts` cache-buster query parameter so conditional browser requests do not receive stale upstream `304 Not Modified` responses after proxy cache updates. Requests specifying `?locale=en` skip this route and receive untouched English upstream output.
 2. **Locale-header route (`ko-l10n-transform`)**: Matches `GET` requests for rule, issue, hotspot, dashboard, and CE warning endpoints only when `Accept-Language` matches `(?i).*ko.*`. Automated scanners and English API consumers pass through unmodified.
-3. **Fail-open pipeline (`ResponseTransformService`)**: Dispatches parsed JSON payloads across registered `ApiPayloadTransformer` beans (Open/Closed Principle). Non-JSON payloads, empty snapshots, or unexpected parse exceptions return the untouched upstream response body.
+3. **Fail-open pipeline (`ResponseTransformService`)**: Dispatches parsed JSON payloads (bounded by `SONAR_L10N_MAX_TRANSFORM_BYTES`, defaulting to `33554432` bytes) across registered `ApiPayloadTransformer` beans (Open/Closed Principle). Non-JSON payloads, oversized bodies, empty snapshots, or unexpected parse exceptions return the untouched upstream response body.
 
 ## Localization Pipelines
 
@@ -62,7 +62,8 @@ For both Tier 1 and Tier 2, `IssueMessageTranslator.remapFormattings` recalculat
 ## Trust Boundaries
 
 - **Loopback default binding**: The proxy listens on `127.0.0.1:9000` by default; TLS termination belongs to an external reverse proxy such as Nginx.
-- **Admin endpoint isolation**: `POST /_l10n/reload` checks the remote socket address and rejects non-loopback requests with `403 Forbidden`.
+- **Admin and actuator endpoint isolation**: `/_l10n/**` (including `POST /_l10n/reload`) and `/actuator/**` are protected at both Tomcat valve and Servlet filter levels using normalized path matching, real socket remote address checks, and rejection of reverse-proxy forwarding headers (`403 Forbidden`).
+- **Bounded response buffering**: `GatewayRoutesConfig` enforces `SONAR_L10N_MAX_TRANSFORM_BYTES` (default `33554432` bytes) before buffering upstream JSON payloads in memory, streaming oversized bodies through untouched.
 - **Zero runtime external egress**: Runtime translation executes purely against local PostgreSQL and in-memory snapshots with zero calls to external translation APIs.
 - **Credential and data isolation**: `sonar_l10n_ko` credentials live in a mode-`600` `.env` file, `sync` queries SonarQube's database read-only, and `export-seed` omits `issue_msg_ko` to avoid exposing project-specific issue text or identifiers in public seed packs.
 

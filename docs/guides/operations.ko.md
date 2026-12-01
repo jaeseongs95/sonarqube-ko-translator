@@ -42,14 +42,18 @@ sudo journalctl -u sonarqube-l10n-proxy.service -n 50 --no-pager
 
 ## Nginx TLS 리버스 프록시 연동
 
-외부 접속용 Nginx 가상 호스트에서 관리 엔드포인트(`/_l10n/`, `/actuator/`)를 차단하고 SonarQube 트래픽만 `127.0.0.1:9000`으로 전달하도록 설정합니다. `Accept-Language` 헤더가 유지되어야 하며 대용량 분석 리포트 전송을 위해 `client_max_body_size`를 `application.yml`의 멀티파트 한도(`256MB`)와 맞춥니다.
+외부 접속용 Nginx 가상 호스트에서 관리 엔드포인트(`/_l10n`, `/actuator` 및 하위 경로·루트 경로·매트릭스 파라미터 변형 포함)를 엣지에서 차단하고 SonarQube 트래픽만 `127.0.0.1:9000`으로 전달하도록 설정합니다. `Accept-Language` 헤더가 유지되어야 하며 대용량 분석 리포트 전송을 위해 `client_max_body_size`를 `application.yml`의 멀티파트 한도(`256MB`)와 맞춥니다.
 
 ```nginx
-location ^~ /_l10n/ {
+location ^~ /_l10n {
     return 403;
 }
 
-location ^~ /actuator/ {
+location ^~ /actuator {
+    return 403;
+}
+
+location ~* ^/(_l10n|actuator)([/;]|$) {
     return 403;
 }
 

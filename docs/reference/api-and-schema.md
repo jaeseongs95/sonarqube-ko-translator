@@ -33,7 +33,7 @@ Non-JSON payloads, empty snapshots, and exceptions during response transformatio
 
 Forces an immediate cache reload (`L10nCacheReloader.reload(true)`) and returns snapshot statistics.
 
-- **Access restriction**: Accepts only direct loopback callers (`127.0.0.1`, `::1`, or `0:0:0:0:0:0:0:1`) with no proxy forwarding headers (`Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `Via`). All other callers receive HTTP `403` with `{"error":"Forbidden"}`.
+- **Access restriction**: Enforces normalized-path matching and accepts only direct loopback callers (`127.0.0.1`, `::1`, or `0:0:0:0:0:0:0:1`) with no proxy forwarding headers (`Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port`, `X-Forwarded-Prefix`, `Via`, `True-Client-IP`, `CF-Connecting-IP`). All other callers receive HTTP `403` with `{"error":"Forbidden"}`.
 - **Success (`200 OK`)**:
 
 ```json

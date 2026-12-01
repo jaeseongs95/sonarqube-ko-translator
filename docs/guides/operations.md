@@ -42,14 +42,18 @@ sudo journalctl -u sonarqube-l10n-proxy.service -n 50 --no-pager
 
 ## Front the Proxy with Nginx TLS
 
-Configure your external virtual host to deny administrative endpoints (`/_l10n/` and `/actuator/`) at the edge and forward SonarQube traffic to `127.0.0.1:9000` while preserving `Accept-Language` and supporting large analysis report uploads (`256MB` limit matches `application.yml`):
+Configure your external virtual host to deny administrative endpoints (`/_l10n` and `/actuator`, including subpaths, root paths, and matrix-parameter variants) at the edge and forward SonarQube traffic to `127.0.0.1:9000` while preserving `Accept-Language` and supporting large analysis report uploads (`256MB` limit matches `application.yml`):
 
 ```nginx
-location ^~ /_l10n/ {
+location ^~ /_l10n {
     return 403;
 }
 
-location ^~ /actuator/ {
+location ^~ /actuator {
+    return 403;
+}
+
+location ~* ^/(_l10n|actuator)([/;]|$) {
     return 403;
 }
 

@@ -33,7 +33,7 @@
 
 즉시 캐시 재적재(`L10nCacheReloader.reload(true)`)를 수행하고 스냅샷 통계를 반환합니다.
 
-- **접근 제어**: 프록시 전달 헤더(`Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `Via`)가 없는 직접 루프백 요청(`127.0.0.1`, `::1`, `0:0:0:0:0:0:0:1`)만 허용합니다. 그 외 요청은 HTTP `403`과 `{"error":"Forbidden"}`을 반환합니다.
+- **접근 제어**: 정규화된 경로 비교와 함께 프록시 전달 헤더(`Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port`, `X-Forwarded-Prefix`, `Via`, `True-Client-IP`, `CF-Connecting-IP`)가 없는 직접 루프백 요청(`127.0.0.1`, `::1`, `0:0:0:0:0:0:0:1`)만 허용합니다. 그 외 요청은 HTTP `403`과 `{"error":"Forbidden"}`을 반환합니다.
 - **성공 응답 (`200 OK`)**:
 
 ```json
