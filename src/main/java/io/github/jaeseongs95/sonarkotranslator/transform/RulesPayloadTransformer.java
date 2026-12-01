@@ -17,11 +17,6 @@ public class RulesPayloadTransformer implements ApiPayloadTransformer {
     }
 
     @Override
-    public boolean supports(String path) {
-        return "/api/rules/show".equals(path) || "/api/rules/search".equals(path);
-    }
-
-    @Override
     public boolean transform(JsonNode root, CacheSnapshot snap) {
         if (!(root instanceof ObjectNode obj)) {
             return false;

@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.sonarkotranslator.sync;
 
-import io.github.jaeseongs95.sonarkotranslator.sync.IncrementalDiffExecutor.DiffCallbacks;
 import io.github.jaeseongs95.sonarkotranslator.sync.IncrementalDiffExecutor.ExistingState;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -54,50 +53,35 @@ public class UiSyncStore {
                 })
                 .list();
 
-        diffExecutor.reconcile(scope, version, sources, UiSourceRow::srcText, existing, new DiffCallbacks<>() {
-            @Override
-            public void insertNew(UiSourceRow r, String hash) {
-                String ko = seedKo.get(r.msgKey());
-                boolean translated = ko != null && HANGUL.matcher(ko).find();
-                jdbc.sql("""
-                        INSERT INTO ui_l10n_ko (msg_key, source_type, category, src_sha256, src_text, ko_text, status, sonar_version)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        """)
-                        .params(r.msgKey(), r.sourceType(), r.category(), hash, r.srcText(),
-                                translated ? ko : null, translated ? "TRANSLATED" : "PENDING", version)
-                        .update();
-            }
-
-            @Override
-            public void markNeedsUpdate(UiSourceRow r, String hash) {
-                jdbc.sql("""
-                        UPDATE ui_l10n_ko
-                           SET source_type = ?, category = ?, src_sha256 = ?, src_text = ?,
-                               status = 'NEEDS_UPDATE', sonar_version = ?, modi_dttm = CURRENT_TIMESTAMP
-                         WHERE msg_key = ?
-                        """)
-                        .params(r.sourceType(), r.category(), hash, r.srcText(), version, r.msgKey())
-                        .update();
-            }
-
-            @Override
-            public void reactivate(UiSourceRow r) {
-                jdbc.sql("""
-                        UPDATE ui_l10n_ko
-                           SET status = CASE WHEN ko_text IS NOT NULL THEN 'TRANSLATED' ELSE 'PENDING' END,
-                               modi_dttm = CURRENT_TIMESTAMP
-                         WHERE msg_key = ?
-                        """)
-                        .param(r.msgKey())
-                        .update();
-            }
-
-            @Override
-            public void deprecate(String msgKey) {
-                jdbc.sql("UPDATE ui_l10n_ko SET status = 'DEPRECATED', modi_dttm = CURRENT_TIMESTAMP WHERE msg_key = ?")
-                        .param(msgKey)
-                        .update();
-            }
-        });
+        diffExecutor.reconcile(scope, version, sources, UiSourceRow::srcText, existing, diffExecutor.jdbcCallbacks(
+                """
+                INSERT INTO ui_l10n_ko (msg_key, source_type, category, src_sha256, src_text, ko_text, status, sonar_version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (r, hash) -> {
+                    String ko = seedKo.get(r.msgKey());
+                    boolean translated = ko != null && HANGUL.matcher(ko).find();
+                    return new Object[]{
+                            r.msgKey(), r.sourceType(), r.category(), hash, r.srcText(),
+                            translated ? ko : null, translated ? "TRANSLATED" : "PENDING", version
+                    };
+                },
+                """
+                UPDATE ui_l10n_ko
+                   SET source_type = ?, category = ?, src_sha256 = ?, src_text = ?,
+                       status = 'NEEDS_UPDATE', sonar_version = ?, modi_dttm = CURRENT_TIMESTAMP
+                 WHERE msg_key = ?
+                """,
+                (r, hash) -> new Object[]{r.sourceType(), r.category(), hash, r.srcText(), version, r.msgKey()},
+                """
+                UPDATE ui_l10n_ko
+                   SET status = CASE WHEN ko_text IS NOT NULL THEN 'TRANSLATED' ELSE 'PENDING' END,
+                       modi_dttm = CURRENT_TIMESTAMP
+                 WHERE msg_key = ?
+                """,
+                r -> new Object[]{r.msgKey()},
+                "UPDATE ui_l10n_ko SET status = 'DEPRECATED', modi_dttm = CURRENT_TIMESTAMP WHERE msg_key = ?",
+                msgKey -> new Object[]{msgKey}
+        ));
     }
 }

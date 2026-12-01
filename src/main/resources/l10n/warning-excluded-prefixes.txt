@@ -1,0 +1,19 @@
+Troubleshooting guide: http
+You can get help on the community forum
+Read more about how
+SCM Publisher 
+Propagate analysis warnings
+Check upgrade possibility
+Automatically transitioned from SonarLint
+file can't be null
+warnings already commit
+No unit test results property
+Unable to close report
+Missing blame information for the following files:
+This may lead to missing/broken features in SonarQube
+Invalid value of
+Property '
+Importing 
+Reading report
+Coverage report doesn't exist
+Using pattern 

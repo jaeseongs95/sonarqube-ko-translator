@@ -36,50 +36,49 @@ public class IssueTranslationService {
         Files.createDirectories(outJsonlGz.toAbsolutePath().getParent());
         List<ObjectNode> rows = new ArrayList<>();
 
-        jdbc.sql("""
+        appendPendingRows(rows, """
                 SELECT rule_key, src_sha256, src_text
                   FROM issue_msg_ko
                  WHERE status IN ('PENDING', 'NEEDS_UPDATE')
                  ORDER BY rule_key, src_sha256
-                """)
-                .query((rs, _i) -> {
-                    ObjectNode o = objectMapper.createObjectNode();
-                    String rk = rs.getString("rule_key");
-                    String sha = rs.getString("src_sha256");
-                    o.put("id", ISSUE_PREFIX + rk + "|" + sha);
-                    o.put("k", "issue");
-                    o.put("r", rk);
-                    o.put("t", rs.getString("src_text"));
-                    rows.add(o);
-                    return null;
-                })
-                .list();
+                """, "src_sha256", "src_text", ISSUE_PREFIX, "issue");
 
         int exactCount = rows.size();
-        jdbc.sql("""
+        appendPendingRows(rows, """
                 SELECT rule_key, template_sha256, src_template
                   FROM issue_msg_template_ko
                  WHERE status IN ('PENDING', 'NEEDS_UPDATE')
                  ORDER BY priority ASC, rule_key, template_sha256
-                """)
-                .query((rs, _i) -> {
-                    ObjectNode o = objectMapper.createObjectNode();
-                    String rk = rs.getString("rule_key");
-                    String sha = rs.getString("template_sha256");
-                    o.put("id", TPL_PREFIX + rk + "|" + sha);
-                    o.put("k", "template");
-                    o.put("r", rk);
-                    o.put("t", rs.getString("src_template"));
-                    rows.add(o);
-                    return null;
-                })
-                .list();
+                """, "template_sha256", "src_template", TPL_PREFIX, "template");
 
         int tplCount = rows.size() - exactCount;
         JsonFileSupport.writeJsonlGz(objectMapper, outJsonlGz, rows);
         System.out.printf("EXTRACTED_ISSUES total=%d exact=%d templates=%d fileSize=%d%n",
                 rows.size(), exactCount, tplCount, Files.size(outJsonlGz));
         return rows.size();
+    }
+
+    private void appendPendingRows(
+            List<ObjectNode> rows,
+            String sql,
+            String shaColumn,
+            String textColumn,
+            String idPrefix,
+            String kind
+    ) {
+        jdbc.sql(sql)
+                .query((rs, _i) -> {
+                    ObjectNode o = objectMapper.createObjectNode();
+                    String rk = rs.getString("rule_key");
+                    String sha = rs.getString(shaColumn);
+                    o.put("id", idPrefix + rk + "|" + sha);
+                    o.put("k", kind);
+                    o.put("r", rk);
+                    o.put("t", rs.getString(textColumn));
+                    rows.add(o);
+                    return null;
+                })
+                .list();
     }
 
     @Transactional(rollbackFor = Exception.class)

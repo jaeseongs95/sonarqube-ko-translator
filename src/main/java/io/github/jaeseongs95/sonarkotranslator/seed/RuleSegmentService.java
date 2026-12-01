@@ -131,41 +131,39 @@ public class RuleSegmentService {
 
     private Map<String, PendingRow> loadPendingByHash(boolean orderedByLanguage) {
         Map<String, PendingRow> byHash = new LinkedHashMap<>();
-        var spec = orderedByLanguage
-                ? jdbc.sql("""
-                        SELECT src_sha256, section_key, language, src_text
-                          FROM rule_l10n_ko
-                         WHERE status IN ('PENDING', 'NEEDS_UPDATE')
-                         ORDER BY CASE language
-                                    WHEN 'java' THEN 1
-                                    WHEN 'js' THEN 2
-                                    WHEN 'ts' THEN 3
-                                    WHEN 'kotlin' THEN 4
-                                    WHEN 'php' THEN 5
-                                    WHEN 'py' THEN 6
-                                    WHEN 'css' THEN 7
-                                    WHEN 'web' THEN 8
-                                    WHEN 'docker' THEN 9
-                                    WHEN 'xml' THEN 10
-                                    WHEN 'secrets' THEN 11
-                                    ELSE 50
-                                  END, rule_key
-                        """)
-                : jdbc.sql("""
-                        SELECT src_sha256, section_key, language, src_text
-                          FROM rule_l10n_ko
-                         WHERE status IN ('PENDING', 'NEEDS_UPDATE')
-                        """);
-        spec.query((rs, _i) -> {
-            String h = rs.getString("src_sha256");
-            byHash.putIfAbsent(h, new PendingRow(
-                    h,
-                    rs.getString("section_key"),
-                    rs.getString("language"),
-                    rs.getString("src_text")
-            ));
-            return null;
-        }).list();
+        String baseSql = """
+                SELECT src_sha256, section_key, language, src_text
+                  FROM rule_l10n_ko
+                 WHERE status IN ('PENDING', 'NEEDS_UPDATE')
+                """;
+        String orderClause = """
+                 ORDER BY CASE language
+                            WHEN 'java' THEN 1
+                            WHEN 'js' THEN 2
+                            WHEN 'ts' THEN 3
+                            WHEN 'kotlin' THEN 4
+                            WHEN 'php' THEN 5
+                            WHEN 'py' THEN 6
+                            WHEN 'css' THEN 7
+                            WHEN 'web' THEN 8
+                            WHEN 'docker' THEN 9
+                            WHEN 'xml' THEN 10
+                            WHEN 'secrets' THEN 11
+                            ELSE 50
+                          END, rule_key
+                """;
+        jdbc.sql(orderedByLanguage ? baseSql + orderClause : baseSql)
+                .query((rs, _i) -> {
+                    String h = rs.getString("src_sha256");
+                    byHash.putIfAbsent(h, new PendingRow(
+                            h,
+                            rs.getString("section_key"),
+                            rs.getString("language"),
+                            rs.getString("src_text")
+                    ));
+                    return null;
+                })
+                .list();
         return byHash;
     }
 }

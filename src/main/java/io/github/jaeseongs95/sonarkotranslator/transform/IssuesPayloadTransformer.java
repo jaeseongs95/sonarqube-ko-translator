@@ -22,11 +22,6 @@ public class IssuesPayloadTransformer implements ApiPayloadTransformer {
     }
 
     @Override
-    public boolean supports(String path) {
-        return "/api/issues/search".equals(path) || "/api/issues/list".equals(path);
-    }
-
-    @Override
     public boolean transform(JsonNode root, CacheSnapshot snap) {
         if (!(root instanceof ObjectNode obj)) {
             return false;

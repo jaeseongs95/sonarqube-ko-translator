@@ -20,11 +20,6 @@ public class L10nIndexPayloadTransformer implements ApiPayloadTransformer {
     }
 
     @Override
-    public boolean supports(String path) {
-        return "/api/l10n/index".equals(path);
-    }
-
-    @Override
     public boolean transform(JsonNode root, CacheSnapshot snap) {
         if (snap.uiMessages().isEmpty()
                 || !(root instanceof ObjectNode obj)

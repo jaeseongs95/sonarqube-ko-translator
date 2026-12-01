@@ -1,7 +1,11 @@
 package io.github.jaeseongs95.sonarkotranslator.sync;
 
 import io.github.jaeseongs95.sonarkotranslator.transform.AnalysisWarningsPayloadTransformer;
+import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
@@ -16,13 +20,10 @@ import java.lang.classfile.instruction.InvokeInstruction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
@@ -42,43 +43,10 @@ public class WarningTemplateExtractor {
             "org/sonar/ce/task/log/CeTaskMessages"
     );
     private static final List<String> SQL_PREFIXES = List.of("SELECT ", "INSERT ", "UPDATE ", "DELETE ");
-    private static final List<String> EXCLUDED_PREFIXES = List.of(
-            "Troubleshooting guide: http",
-            "You can get help on the community forum",
-            "Read more about how",
-            "SCM Publisher ",
-            "Propagate analysis warnings",
-            "Check upgrade possibility",
-            "Automatically transitioned from SonarLint",
-            "file can't be null",
-            "warnings already commit",
-            "No unit test results property",
-            "Unable to close report",
-            "Missing blame information for the following files:",
-            "This may lead to missing/broken features in SonarQube",
-            "Invalid value of",
-            "Property '",
-            "Importing ",
-            "Reading report",
-            "Coverage report doesn't exist",
-            "Using pattern "
-    );
-    private static final List<String> CURATED_COMPOSITE_TEMPLATES = List.of(
-            "Missing '%s' and '%s' properties. You might end up with less precise analysis results.",
-            "Missing '%s' property. You might end up with less precise analysis results.",
-            "Missing blame information for %d %s. This may lead to some features not working correctly. Please check the analysis logs and refer to <a href=\"%s\" rel=\"noopener noreferrer\" target=\"_blank\">the documentation</a>.",
-            "Could not find ref '%s' in refs/heads, refs/remotes, refs/remotes/upstream or refs/remotes/origin. You may see unexpected issues and changes. Please make sure to fetch this ref before pull request analysis and refer to <a href=\"%s\" rel=\"noopener noreferrer\" target=\"_blank\">the documentation</a>",
-            "Could not find ref '%s' in refs/heads, refs/remotes, refs/remotes/upstream or refs/remotes/origin. You may see unexpected issues and changes. Please make sure to fetch this ref before pull request analysis",
-            "The token used for this analysis will expire on: %s\nAfter this date, the token can no longer be used to execute the analysis. Please consider generating a new token and updating it in the locations where it is in use.",
-            "Your code is analyzed as compatible with Python versions %s through %s by default. You can get a more precise analysis by setting the Python version or version range in your configuration via the parameter \"sonar.python.version\"",
-            "Inconsistent %s data detected on file '%s'. File source may have been modified while analysis was running.",
-            "Inconsistent %s data detected on some files (%s in total). File source may have been modified while analysis was running.%s",
-            "No report was found for %s using pattern %s",
-            "Some JaCoCo coverage reports could not be matched to any analysed source file. No coverage was imported from them; see the analysis logs for details.",
-            "Shallow clone detected during the analysis. Some files will miss SCM information. This will affect features like auto-assignment of issues. Please configure your build to disable shallow clone.",
-            "SonarPython detected files that look like test code but 'sonar.tests' is not configured. Rules targeting production code were not executed on these files. Configure 'sonar.tests' in your project properties for a more accurate analysis.",
-            "There are problems with file encoding in the source code. Please check the scanner logs for more details."
-    );
+    private static final List<String> EXCLUDED_PREFIXES =
+            loadResourceLines("/l10n/warning-excluded-prefixes.txt", false);
+    private static final List<String> CURATED_COMPOSITE_TEMPLATES =
+            loadResourceLines("/l10n/warning-curated-templates.txt", true);
     private static final Pattern HAS_TWO_WORDS = Pattern.compile("[A-Za-z]{2,}+\\s++[A-Za-z]{2,}+");
 
     private final IssueTemplateCompiler compiler;
@@ -89,23 +57,15 @@ public class WarningTemplateExtractor {
 
     public List<IssueTemplateSpec> extractFromJar(Path jarPath) throws Exception {
         Map<String, IssueTemplateSpec> dedup = new LinkedHashMap<>();
-        try (JarFile jf = new JarFile(jarPath.toFile())) {
-            Enumeration<JarEntry> entries = jf.entries();
-            while (entries.hasMoreElements()) {
-                JarEntry entry = entries.nextElement();
-                String name = entry.getName();
-                if (!name.endsWith(".class")) {
-                    continue;
+        JarClassScanner.scanClassEntries(
+                jarPath,
+                name -> name.endsWith(".class"),
+                (_name, classBytes) -> {
+                    for (IssueTemplateSpec spec : extractFromClassBytes(classBytes)) {
+                        dedup.putIfAbsent(spec.srcTemplate(), spec);
+                    }
                 }
-                byte[] classBytes;
-                try (InputStream is = jf.getInputStream(entry)) {
-                    classBytes = is.readAllBytes();
-                }
-                for (IssueTemplateSpec spec : extractFromClassBytes(classBytes)) {
-                    dedup.putIfAbsent(spec.srcTemplate(), spec);
-                }
-            }
-        }
+        );
         return new ArrayList<>(dedup.values());
     }
 
@@ -197,6 +157,26 @@ public class WarningTemplateExtractor {
             return false;
         }
         return HAS_TWO_WORDS.matcher(t).find();
+    }
+
+    private static List<String> loadResourceLines(String resourcePath, boolean unescapeNewlines) {
+        try (InputStream is = WarningTemplateExtractor.class.getResourceAsStream(resourcePath)) {
+            if (is == null) {
+                throw new IllegalStateException("Missing resource: " + resourcePath);
+            }
+            List<String> lines = new ArrayList<>();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (!line.isEmpty()) {
+                        lines.add(unescapeNewlines ? line.replace("\\n", "\n") : line);
+                    }
+                }
+            }
+            return List.copyOf(lines);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to load resource: " + resourcePath, e);
+        }
     }
 
     private static boolean startsWithAny(String text, List<String> prefixes) {

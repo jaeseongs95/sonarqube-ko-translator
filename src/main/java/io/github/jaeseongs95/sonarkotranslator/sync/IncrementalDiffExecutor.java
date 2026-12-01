@@ -1,7 +1,10 @@
 package io.github.jaeseongs95.sonarkotranslator.sync;
 
 import io.github.jaeseongs95.sonarkotranslator.service.HashUtils;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -26,6 +29,64 @@ public class IncrementalDiffExecutor {
 
     public IncrementalDiffExecutor(JdbcClient jdbc) {
         this.jdbc = jdbc;
+    }
+
+    public Map<String, ExistingState> loadExisting(
+            String sql,
+            String shaColumn,
+            List<String> pkColumns,
+            Object... queryParams
+    ) {
+        Map<String, ExistingState> existing = new HashMap<>();
+        var spec = jdbc.sql(sql);
+        if (queryParams.length > 0) {
+            spec = spec.params(queryParams);
+        }
+        spec.query((rs, _i) -> {
+            StringBuilder pk = new StringBuilder();
+            for (int i = 0; i < pkColumns.size(); i++) {
+                if (i > 0) {
+                    pk.append('\0');
+                }
+                pk.append(rs.getString(pkColumns.get(i)));
+            }
+            existing.put(pk.toString(), new ExistingState(rs.getString(shaColumn), rs.getString("status")));
+            return null;
+        }).list();
+        return existing;
+    }
+
+    public <S> DiffCallbacks<String, S> jdbcCallbacks(
+            String insertSql,
+            BiFunction<S, String, Object[]> insertParams,
+            String updateSql,
+            BiFunction<S, String, Object[]> updateParams,
+            String reactivateSql,
+            Function<S, Object[]> reactivateParams,
+            String deprecateSql,
+            Function<String, Object[]> deprecateParams
+    ) {
+        return new DiffCallbacks<>() {
+            @Override
+            public void insertNew(S src, String hash) {
+                jdbc.sql(insertSql).params(insertParams.apply(src, hash)).update();
+            }
+
+            @Override
+            public void markNeedsUpdate(S src, String hash) {
+                jdbc.sql(updateSql).params(updateParams.apply(src, hash)).update();
+            }
+
+            @Override
+            public void reactivate(S src) {
+                jdbc.sql(reactivateSql).params(reactivateParams.apply(src)).update();
+            }
+
+            @Override
+            public void deprecate(String pk) {
+                jdbc.sql(deprecateSql).params(deprecateParams.apply(pk)).update();
+            }
+        };
     }
 
     public <K, S> void reconcile(

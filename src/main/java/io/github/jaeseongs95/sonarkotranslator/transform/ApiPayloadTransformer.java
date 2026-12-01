@@ -12,7 +12,9 @@ public interface ApiPayloadTransformer {
         return true;
     }
 
-    boolean supports(String path);
+    default boolean supports(String path) {
+        return path != null && routePaths().contains(path);
+    }
 
     boolean transform(JsonNode root, CacheSnapshot snap);
 }

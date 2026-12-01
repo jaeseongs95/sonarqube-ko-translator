@@ -30,11 +30,6 @@ public class HotspotsPayloadTransformer implements ApiPayloadTransformer {
     }
 
     @Override
-    public boolean supports(String path) {
-        return "/api/hotspots/show".equals(path) || "/api/hotspots/search".equals(path);
-    }
-
-    @Override
     public boolean transform(JsonNode root, CacheSnapshot snap) {
         if (!(root instanceof ObjectNode obj)) {
             return false;

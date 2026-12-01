@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.sonarkotranslator.sync;
 
-import java.io.InputStream;
 import java.lang.classfile.Annotation;
 import java.lang.classfile.AnnotationElement;
 import java.lang.classfile.AnnotationValue;
@@ -19,14 +18,11 @@ import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
@@ -42,6 +38,25 @@ public class AnalyzerTemplateExtractor {
             "reportIssue", "addIssue", "addMessage", "createIssue", "report", "format", "formatted", "newIssue"
     );
     private static final Pattern HAS_SPACE_AND_WORDS = Pattern.compile("[A-Za-z]{2,}+\\s++[A-Za-z]{2,}+");
+    private static final Map<String, String> JAR_REPO_PREFIXES = Map.of(
+            "sonar-java-plugin", "java",
+            "sonar-kotlin-plugin", "kotlin",
+            "sonar-python-plugin", "python",
+            "sonar-php-plugin", "php",
+            "sonar-xml-plugin", "xml",
+            "sonar-html-plugin", "Web",
+            "sonar-text-plugin", "secrets",
+            "sonar-go-plugin", "go",
+            "sonar-flex-plugin", "flex",
+            "sonar-iac-plugin", "iac"
+    );
+    private static final Map<String, String> IAC_SUBREPO_MARKERS = Map.of(
+            "/docker/", "docker",
+            "/kubernetes/", "kubernetes",
+            "/terraform/", "terraform",
+            "/cloudformation/", "cloudformation",
+            "/azureresource", "azureresourcemanager"
+    );
 
     private final IssueTemplateCompiler compiler;
 
@@ -50,63 +65,33 @@ public class AnalyzerTemplateExtractor {
     }
 
     public String inferRepositoryFromJarName(String jarFileName) {
+        if (jarFileName == null) {
+            return null;
+        }
         String lower = jarFileName.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("sonar-java-plugin")) {
-            return "java";
-        }
-        if (lower.startsWith("sonar-kotlin-plugin")) {
-            return "kotlin";
-        }
-        if (lower.startsWith("sonar-python-plugin")) {
-            return "python";
-        }
-        if (lower.startsWith("sonar-php-plugin")) {
-            return "php";
-        }
-        if (lower.startsWith("sonar-xml-plugin")) {
-            return "xml";
-        }
-        if (lower.startsWith("sonar-html-plugin")) {
-            return "Web";
-        }
-        if (lower.startsWith("sonar-text-plugin")) {
-            return "secrets";
-        }
-        if (lower.startsWith("sonar-go-plugin")) {
-            return "go";
-        }
-        if (lower.startsWith("sonar-flex-plugin")) {
-            return "flex";
-        }
-        if (lower.startsWith("sonar-iac-plugin")) {
-            return "iac";
+        for (Map.Entry<String, String> entry : JAR_REPO_PREFIXES.entrySet()) {
+            if (lower.startsWith(entry.getKey())) {
+                return entry.getValue();
+            }
         }
         return null;
     }
 
     public List<IssueTemplateSpec> extractFromJar(Path jarPath, String repoKey) throws Exception {
         Map<String, IssueTemplateSpec> dedup = new LinkedHashMap<>();
-        try (JarFile jf = new JarFile(jarPath.toFile())) {
-            Enumeration<JarEntry> entries = jf.entries();
-            while (entries.hasMoreElements()) {
-                JarEntry entry = entries.nextElement();
-                String name = entry.getName();
-                if (!name.endsWith("Check.class") || name.contains("$")) {
-                    continue;
+        JarClassScanner.scanClassEntries(
+                jarPath,
+                name -> name.endsWith("Check.class") && !name.contains("$"),
+                (name, classBytes) -> {
+                    String resolvedRepo = resolveClassRepo(repoKey, name);
+                    if (resolvedRepo == null) {
+                        return;
+                    }
+                    for (IssueTemplateSpec spec : extractFromClassBytes(classBytes, resolvedRepo)) {
+                        dedup.putIfAbsent(spec.ruleKey() + "\0" + spec.srcTemplate(), spec);
+                    }
                 }
-                byte[] classBytes;
-                try (InputStream is = jf.getInputStream(entry)) {
-                    classBytes = is.readAllBytes();
-                }
-                String resolvedRepo = resolveClassRepo(repoKey, name);
-                if (resolvedRepo == null) {
-                    continue;
-                }
-                for (IssueTemplateSpec spec : extractFromClassBytes(classBytes, resolvedRepo)) {
-                    dedup.putIfAbsent(spec.ruleKey() + "\0" + spec.srcTemplate(), spec);
-                }
-            }
-        }
+        );
         return new ArrayList<>(dedup.values());
     }
 
@@ -198,20 +183,10 @@ public class AnalyzerTemplateExtractor {
         if (!"iac".equals(defaultRepo)) {
             return defaultRepo;
         }
-        if (entryName.contains("/docker/")) {
-            return "docker";
-        }
-        if (entryName.contains("/kubernetes/")) {
-            return "kubernetes";
-        }
-        if (entryName.contains("/terraform/")) {
-            return "terraform";
-        }
-        if (entryName.contains("/cloudformation/")) {
-            return "cloudformation";
-        }
-        if (entryName.contains("/azureresource")) {
-            return "azureresourcemanager";
+        for (Map.Entry<String, String> entry : IAC_SUBREPO_MARKERS.entrySet()) {
+            if (entryName.contains(entry.getKey())) {
+                return entry.getValue();
+            }
         }
         return null;
     }

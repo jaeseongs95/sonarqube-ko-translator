@@ -3,51 +3,26 @@ package io.github.jaeseongs95.sonarkotranslator.sync;
 import io.github.jaeseongs95.sonarkotranslator.transform.AnalysisWarningsPayloadTransformer;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 @Component
-public class IssueTemplatesSyncTask implements SyncTask {
+public class IssueTemplatesSyncTask extends AbstractTemplateSyncTask {
 
-    private final ContainerBridge containerBridge;
     private final AnalyzerTemplateExtractor extractor;
-    private final JdbcClient jdbc;
-    private final IncrementalDiffExecutor diffExecutor;
 
     public IssueTemplatesSyncTask(
             ContainerBridge containerBridge,
             AnalyzerTemplateExtractor extractor,
-            JdbcClient jdbc,
             IncrementalDiffExecutor diffExecutor
     ) {
-        this.containerBridge = containerBridge;
+        super("issue-templates", 60, containerBridge, diffExecutor);
         this.extractor = extractor;
-        this.jdbc = jdbc;
-        this.diffExecutor = diffExecutor;
-    }
-
-    @Override
-    public String scope() {
-        return "issue-templates";
-    }
-
-    @Override
-    public int order() {
-        return 60;
-    }
-
-    @Override
-    public boolean includedInAll() {
-        return false;
     }
 
     @Override
     public void sync(SyncContext ctx) throws Exception {
         Map<String, IssueTemplateSpec> sourceMap = new LinkedHashMap<>();
-        IssueTemplateTableCallbacks.syncFromContainerJars(
-                containerBridge,
-                jdbc,
-                diffExecutor,
+        syncTemplateJars(
                 "ISSUE_TEMPLATES",
                 ctx.sonarVersion(),
                 "ls -1 /opt/sonarqube/lib/extensions/sonar-*-plugin-*.jar",
