@@ -7,13 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.sun.net.httpserver.HttpServer;
 import io.github.jaeseongs95.sonarkotranslator.service.HashUtils;
 import io.github.jaeseongs95.sonarkotranslator.sync.IssueTemplateCompiler;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -207,6 +211,52 @@ class H2GatewayRoutesIntegrationTest {
                 .header("X-Forwarded-For", "127.0.0.1")
                 .GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(403, spoofedLoopbackForward.statusCode());
+
+        // Real Tomcat 11 matrix parameters, percent-encoding, root paths, and ForwardedHeaderFilter spoofing
+        for (String getPath : List.of("/actuator;a=1/health", "/%61ctuator/health", "/actuator;a=1")) {
+            HttpResponse<String> xffBlocked = http.send(HttpRequest.newBuilder()
+                    .uri(URI.create("http://127.0.0.1:" + serverPort + getPath))
+                    .header("X-Forwarded-For", "127.0.0.1")
+                    .GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, xffBlocked.statusCode());
+
+            HttpResponse<String> forwardedBlocked = http.send(HttpRequest.newBuilder()
+                    .uri(URI.create("http://127.0.0.1:" + serverPort + getPath))
+                    .header("Forwarded", "for=127.0.0.1")
+                    .GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, forwardedBlocked.statusCode());
+        }
+
+        HttpResponse<String> rootActuatorHostHeader = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/actuator;a=1"))
+                .header("X-Forwarded-Host", "evil.example")
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, rootActuatorHostHeader.statusCode());
+
+        for (String postPath : List.of("/_l10n;a=1/reload", "/%5fl10n/reload", "/%5Fl10n/reload", "/_l10n;a=1")) {
+            HttpResponse<String> postBlocked = http.send(HttpRequest.newBuilder()
+                    .uri(URI.create("http://127.0.0.1:" + serverPort + postPath))
+                    .header("X-Real-IP", "127.0.0.1")
+                    .header("X-Forwarded-Host", "evil.example")
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, postBlocked.statusCode());
+        }
+
+        try (Socket rawSocket = new Socket("127.0.0.1", serverPort)) {
+            String rawRequest = "GET /foo/../actuator/health HTTP/1.1\r\n"
+                    + "Host: 127.0.0.1:" + serverPort + "\r\n"
+                    + "X-Forwarded-For: 127.0.0.1\r\n"
+                    + "Connection: close\r\n\r\n";
+            rawSocket.getOutputStream().write(rawRequest.getBytes(StandardCharsets.US_ASCII));
+            rawSocket.getOutputStream().flush();
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(rawSocket.getInputStream(), StandardCharsets.US_ASCII))) {
+                String statusLine = br.readLine();
+                assertTrue(statusLine != null && (statusLine.contains("403") || statusLine.contains("400")),
+                        "Unexpected status line for dot-segment traversal: " + statusLine);
+                assertFalse(statusLine.contains("200"));
+            }
+        }
 
         // Conditional headers If-None-Match / If-Modified-Since are stripped on ko-l10n-index
         HttpResponse<String> l10nKo = http.send(HttpRequest.newBuilder()

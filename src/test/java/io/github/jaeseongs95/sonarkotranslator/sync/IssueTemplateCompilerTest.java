@@ -47,14 +47,42 @@ class IssueTemplateCompilerTest {
     void validatesIsLinearSafeRegexBranches() {
         assertThat(IssueTemplateCompiler.isLinearSafeRegex(null)).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("   ")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^(a+)+$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^(\\S+?)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^([\\s\\S]+?)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^(?:.+?)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^(a|aa)+$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^([a-z]+)*$")).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix (.+?) suffix$")).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix (.*?) suffix$")).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix (.+) suffix$")).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix (.*) suffix$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^((?:(?!(a+)+).)++)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^([^a]+)([^a]+)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^(\\d++)\\1$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^(.{1,50})+$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\Qunclosed literal")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Tail placeholder %s")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("[invalid(")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^a+$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^([^\\q]++)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^([^[]++)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^([^]++)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^((?:(?!).)++)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^((?:(?!\\Qunclosed).)++)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^((?:(?!\\Runclosed)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\R")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^abc\\R$")).isTrue();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\Q(.+?)\\E (\\d++)$")).isTrue();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Prefix \\Q(.+?)\\E$")).isTrue();
-        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\Qunclosed literal")).isTrue();
-        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Tail placeholder %s")).isTrue();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("(?s)^\\QLine 1\\E\\R([^\\r\\n]++)\\R\\QLine 3\\E$")).isTrue();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex(
+                "^\\QReplace \\E((?:(?!\\Q with \\E).)++)\\Q with \\E((?:(?!\\Q.\\E$).)++)\\Q.\\E$")).isTrue();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\QDocument \\E(.++)$")).isTrue();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\QPick \\E([^\\]\\\\]++)\\Q]\\E$")).isTrue();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Make this MessageDigest a local variable\\.$")).isTrue();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^Tail placeholder %s$")).isTrue();
     }
 
     @Test

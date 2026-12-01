@@ -39,30 +39,119 @@ public class IssueTemplateCompiler {
         if (regex == null || regex.isBlank()) {
             return false;
         }
-        String outsideLiterals = stripQuotedLiterals(regex);
-        return !outsideLiterals.contains("(.+?)")
-                && !outsideLiterals.contains("(.*?)")
-                && !outsideLiterals.contains("(.+)")
-                && !outsideLiterals.contains("(.*)");
+        int i = regex.startsWith("(?s)") ? 4 : 0;
+        int endLimit = regex.length() - 1;
+        if (i + 1 >= endLimit || regex.charAt(i) != '^' || regex.charAt(endLimit) != '$') {
+            return false;
+        }
+        i++;
+        while (i < endLimit) {
+            int next = consumeBodyAtom(regex, i, endLimit);
+            if (next <= i) {
+                return false;
+            }
+            i = next;
+        }
+        return i == endLimit;
     }
 
-    private static String stripQuotedLiterals(String regex) {
-        StringBuilder sb = new StringBuilder(regex.length());
-        int i = 0;
-        while (i < regex.length()) {
-            int qStart = regex.indexOf("\\Q", i);
-            if (qStart < 0) {
-                sb.append(regex, i, regex.length());
-                break;
+    private static int consumeBodyAtom(String regex, int i, int endLimit) {
+        char ch = regex.charAt(i);
+        if (ch == '\\') {
+            if (regex.startsWith("\\Q", i)) {
+                int next = consumeQuotedLiteral(regex, i);
+                return next > 0 && next <= endLimit ? next : -1;
             }
-            sb.append(regex, i, qStart);
-            int qEnd = regex.indexOf("\\E", qStart + 2);
-            if (qEnd < 0) {
-                break;
+            if (regex.startsWith("\\R", i)) {
+                return i + 2 <= endLimit ? i + 2 : -1;
             }
-            i = qEnd + 2;
+            return (i + 1 < endLimit && isAllowedEscapedLiteral(regex.charAt(i + 1))) ? i + 2 : -1;
         }
-        return sb.toString();
+        if (ch == '(') {
+            int next = consumeSafeGroup(regex, i);
+            return (next > i && next <= endLimit) ? next : -1;
+        }
+        return isRegexMeta(ch) ? -1 : i + 1;
+    }
+
+    private static int consumeQuotedLiteral(String regex, int i) {
+        int end = regex.indexOf("\\E", i + 2);
+        return end < 0 ? -1 : end + 2;
+    }
+
+    private static int consumeStopLiterals(String regex, int i) {
+        int start = i;
+        while (i < regex.length()) {
+            if (regex.startsWith("\\Q", i)) {
+                int next = consumeQuotedLiteral(regex, i);
+                if (next < 0) {
+                    return -1;
+                }
+                i = next;
+            } else if (regex.startsWith("\\R", i)) {
+                i += 2;
+            } else {
+                break;
+            }
+        }
+        return i > start ? i : -1;
+    }
+
+    private static int consumeSafeGroup(String regex, int i) {
+        if (regex.startsWith("(\\d++)", i)) {
+            return i + 6;
+        }
+        if (regex.startsWith("(.++)", i)) {
+            return i + 5;
+        }
+        if (regex.startsWith("([^", i)) {
+            return consumeNegatedCharClassGroup(regex, i);
+        }
+        if (regex.startsWith("((?:(?!", i)) {
+            int j = consumeStopLiterals(regex, i + 7);
+            if (j < 0) {
+                return -1;
+            }
+            if (j < regex.length() && regex.charAt(j) == '$') {
+                j++;
+            }
+            return regex.startsWith(").)++)", j) ? j + 6 : -1;
+        }
+        return -1;
+    }
+
+    private static int consumeNegatedCharClassGroup(String regex, int i) {
+        int j = i + 3;
+        if (j >= regex.length() || regex.charAt(j) == ']') {
+            return -1;
+        }
+        while (j < regex.length() && regex.charAt(j) != ']') {
+            char c = regex.charAt(j);
+            if (c == '\\') {
+                if (j + 1 >= regex.length() || !isAllowedCharClassEscape(regex.charAt(j + 1))) {
+                    return -1;
+                }
+                j += 2;
+            } else if (c == '[') {
+                return -1;
+            } else {
+                j++;
+            }
+        }
+        return regex.startsWith("]++)", j) ? j + 4 : -1;
+    }
+
+    private static boolean isAllowedCharClassEscape(char c) {
+        return c == 'r' || c == 'n' || c == 't'
+                || c == '\\' || c == ']' || c == '[' || c == '^' || c == '-';
+    }
+
+    private static boolean isAllowedEscapedLiteral(char c) {
+        return ".\\$^()[]{}*+?|/-".indexOf(c) >= 0;
+    }
+
+    private static boolean isRegexMeta(char c) {
+        return "^$.*+?()[]{}|\\".indexOf(c) >= 0;
     }
 
     private static IssueTemplateSpec compileNormalized(

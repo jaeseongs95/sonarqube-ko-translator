@@ -1,8 +1,10 @@
 package io.github.jaeseongs95.sonarkotranslator.sync;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.jaeseongs95.sonarkotranslator.config.L10nAppProperties;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -10,6 +12,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class DockerContainerBridgeTest {
+
+    private static Path createStubBin(Path tempDir, String name, String windowsBody, String unixBody)
+            throws IOException {
+        boolean isWindows = System.getProperty("os.name", "").toLowerCase().contains("win");
+        Path bin = tempDir.resolve(name + (isWindows ? ".cmd" : ".sh")).toAbsolutePath();
+        if (isWindows) {
+            Files.writeString(bin, windowsBody);
+        } else {
+            Files.writeString(bin, unixBody);
+            bin.toFile().setExecutable(true);
+        }
+        return bin;
+    }
 
     @Test
     void validatesContainerNamesAndPaths(@TempDir Path tempDir) {
@@ -37,18 +52,64 @@ class DockerContainerBridgeTest {
 
         assertThatThrownBy(() -> bridge.exec("   "))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DockerContainerBridge(props, Duration.ofSeconds(5), 0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void capturesNormalOutputAndFailsOnNonZeroExit(@TempDir Path tempDir) throws Exception {
+        Path okBin = createStubBin(
+                tempDir,
+                "ok-docker",
+                "@echo ok-line\r\n",
+                "#!/bin/sh\necho ok-line\n"
+        );
+        L10nAppProperties props = new L10nAppProperties();
+        props.setDockerBin(okBin.toString());
+        props.setSonarContainer("sonarqube");
+
+        DockerContainerBridge bridge = new DockerContainerBridge(props, Duration.ofSeconds(5), 1024);
+        assertThat(bridge.exec("echo ok-line")).contains("ok-line");
+
+        Path failBin = createStubBin(
+                tempDir,
+                "fail-docker",
+                "@echo bad-exit\r\n@exit /b 2\r\n",
+                "#!/bin/sh\necho bad-exit\nexit 2\n"
+        );
+        props.setDockerBin(failBin.toString());
+        assertThatThrownBy(() -> bridge.exec("fail"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("docker exec failed");
+    }
+
+    @Test
+    void terminatesProcessWhenStdoutExceedsMaxOutputBytes(@TempDir Path tempDir) throws Exception {
+        String chunk = "X".repeat(256);
+        Path noisyBin = createStubBin(
+                tempDir,
+                "noisy-docker",
+                "@echo " + chunk + "\r\n",
+                "#!/bin/sh\nprintf '%s\\n' '" + chunk + "'\n"
+        );
+        L10nAppProperties props = new L10nAppProperties();
+        props.setDockerBin(noisyBin.toString());
+        props.setSonarContainer("sonarqube");
+
+        DockerContainerBridge smallCapBridge = new DockerContainerBridge(props, Duration.ofSeconds(5), 64);
+        assertThatThrownBy(() -> smallCapBridge.exec("cat large"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("exceeded maximum allowed bytes");
     }
 
     @Test
     void killsHungDockerProcessWhenTimeoutElapses(@TempDir Path tempDir) throws Exception {
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase().contains("win");
-        Path slowBin = tempDir.resolve(isWindows ? "slow-docker.cmd" : "slow-docker.sh").toAbsolutePath();
-        if (isWindows) {
-            Files.writeString(slowBin, "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n");
-        } else {
-            Files.writeString(slowBin, "#!/bin/sh\nsleep 5\n");
-            slowBin.toFile().setExecutable(true);
-        }
+        Path slowBin = createStubBin(
+                tempDir,
+                "slow-docker",
+                "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
+                "#!/bin/sh\nsleep 5\n"
+        );
 
         L10nAppProperties props = new L10nAppProperties();
         props.setDockerBin(slowBin.toString());
