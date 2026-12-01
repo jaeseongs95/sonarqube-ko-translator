@@ -1,6 +1,6 @@
 # ADR-0002: Two-Tier Issue, Hotspot, and Warning Templates with Public Seed Exclusion
 
-[Documentation Index](../../guide.md) · [ADR Index](README.md)
+[한국어](0002-two-tier-issue-and-warning-templates.ko.md) · [Documentation Index](../../guide.md) · [ADR Index](README.md)
 
 - **Status**: Accepted
 - **Date**: 2026-11-30

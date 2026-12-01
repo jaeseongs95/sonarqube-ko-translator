@@ -1,6 +1,6 @@
 # ADR-0003: Strict ANSI SQL Schema and Proven Parser Libraries
 
-[Documentation Index](../../guide.md) · [ADR Index](README.md)
+[한국어](0003-strict-ansi-sql-and-proven-parsers.ko.md) · [Documentation Index](../../guide.md) · [ADR Index](README.md)
 
 - **Status**: Accepted
 - **Date**: 2026-11-30

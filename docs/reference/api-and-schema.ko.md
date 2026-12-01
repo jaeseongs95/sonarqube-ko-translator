@@ -10,7 +10,7 @@
 
 | 라우트 ID | 메서드 및 경로 조건 | 로케일 트리거 | 사전 필터 | 사후 필터 |
 | --- | --- | --- | --- | --- |
-| `ko-l10n-index` | `GET /api/l10n/index` | 쿼리 파라미터 `locale`이 `(?i)^ko([_-].*)?$`와 일치 | `Accept-Encoding` 헤더 제거, `ts` 쿼리 파라미터 제거 | `ResponseTransformService`를 통한 JSON 응답 변환 |
+| `ko-l10n-index` | `GET /api/l10n/index` | 쿼리 파라미터 `locale`이 `(?i)^ko([_-].*)?$`와 일치 | `Accept-Encoding`, `If-None-Match`, `If-Modified-Since` 헤더 제거, `ts` 쿼리 파라미터 제거 | `ResponseTransformService`를 통한 JSON 응답 변환(`max-transform-bytes` 한도 적용) |
 | `ko-l10n-transform` | `ResponseTransformService.supportedRoutePaths()`의 모든 `GET` 경로 | `Accept-Language` 헤더가 `(?i).*ko.*`와 일치 | `Accept-Encoding` 헤더 제거 | `ResponseTransformService`를 통한 JSON 응답 변환 |
 | `sonarqube-passthrough` | `/_l10n/**`와 `/actuator/**`를 제외한 모든 경로 | 제한 없음 | `SONAR_L10N_UPSTREAM_URL`로 직접 전달 | 없음 |
 
@@ -33,7 +33,7 @@
 
 즉시 캐시 재적재(`L10nCacheReloader.reload(true)`)를 수행하고 스냅샷 통계를 반환합니다.
 
-- **접근 제어**: `127.0.0.1`, `::1`, `0:0:0:0:0:0:0:1`만 허용합니다. 그 외 출발지 주소는 HTTP `403`과 `{"error":"Forbidden"}`을 반환합니다.
+- **접근 제어**: 프록시 전달 헤더(`Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `Via`)가 없는 직접 루프백 요청(`127.0.0.1`, `::1`, `0:0:0:0:0:0:0:1`)만 허용합니다. 그 외 요청은 HTTP `403`과 `{"error":"Forbidden"}`을 반환합니다.
 - **성공 응답 (`200 OK`)**:
 
 ```json
@@ -44,11 +44,13 @@
   "dashboards": 17,
   "uiMessages": 9375,
   "issueMessages": 0,
-  "issueTemplates": 1834
+  "issueTemplates": 1835
 }
 ```
 
 ### Actuator 엔드포인트
+
+동일한 직접 루프백 및 전달 헤더 차단 정책이 적용됩니다.
 
 - `GET /actuator/health`: Spring Boot 헬스 프로브 (`{"status":"UP"}`)
 - `GET /actuator/info`: 애플리케이션 정보 엔드포인트

@@ -72,7 +72,7 @@ java -Xmx256m -Xms128m -jar /opt/sonarqube-l10n/sonarqube-ko-translator.jar
 정상 기동 로그에는 다음 캐시 적재 메시지가 출력됩니다.
 
 ```text
-Loaded l10n cache: ruleNames=11895, ruleSections=18945, dashboards=17, uiMessages=9375, issueMessages=0, issueTemplateRules=1834
+Loaded l10n cache: ruleNames=11895, ruleSections=18945, dashboards=17, uiMessages=9375, issueMessages=0, issueTemplateRules=1835
 ```
 
 ## 5단계: 헬스체크 및 한국어 응답 검증

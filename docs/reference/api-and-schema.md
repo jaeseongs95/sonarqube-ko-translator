@@ -10,7 +10,7 @@ This document specifies gateway routing predicates, intercepted SonarQube API en
 
 | Route ID | Method & Path Predicate | Locale Trigger | Before Filters | After Filter |
 | --- | --- | --- | --- | --- |
-| `ko-l10n-index` | `GET /api/l10n/index` | Query parameter `locale` matching `(?i)^ko([_-].*)?$` | Remove `Accept-Encoding` header; remove `ts` query parameter | JSON response transform via `ResponseTransformService` |
+| `ko-l10n-index` | `GET /api/l10n/index` | Query parameter `locale` matching `(?i)^ko([_-].*)?$` | Remove `Accept-Encoding`, `If-None-Match`, `If-Modified-Since` headers; remove `ts` query parameter | JSON response transform via `ResponseTransformService` (bounded by `max-transform-bytes`) |
 | `ko-l10n-transform` | `GET` on all paths returned by `ResponseTransformService.supportedRoutePaths()` | `Accept-Language` header matching `(?i).*ko.*` | Remove `Accept-Encoding` header | JSON response transform via `ResponseTransformService` |
 | `sonarqube-passthrough` | Any path excluding `/_l10n/**` and `/actuator/**` | Any | Forward directly to `SONAR_L10N_UPSTREAM_URL` | None |
 
@@ -33,7 +33,7 @@ Non-JSON payloads, empty snapshots, and exceptions during response transformatio
 
 Forces an immediate cache reload (`L10nCacheReloader.reload(true)`) and returns snapshot statistics.
 
-- **Access restriction**: Accepts only `127.0.0.1`, `::1`, or `0:0:0:0:0:0:0:1`. All other remote addresses receive HTTP `403` with `{"error":"Forbidden"}`.
+- **Access restriction**: Accepts only direct loopback callers (`127.0.0.1`, `::1`, or `0:0:0:0:0:0:0:1`) with no proxy forwarding headers (`Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `Via`). All other callers receive HTTP `403` with `{"error":"Forbidden"}`.
 - **Success (`200 OK`)**:
 
 ```json
@@ -44,11 +44,13 @@ Forces an immediate cache reload (`L10nCacheReloader.reload(true)`) and returns 
   "dashboards": 17,
   "uiMessages": 9375,
   "issueMessages": 0,
-  "issueTemplates": 1834
+  "issueTemplates": 1835
 }
 ```
 
 ### Actuator Endpoints
+
+Protected by the same direct-loopback and no-forwarding-header restriction:
 
 - `GET /actuator/health`: Spring Boot health probe (`{"status":"UP"}`).
 - `GET /actuator/info`: Application metadata endpoint.

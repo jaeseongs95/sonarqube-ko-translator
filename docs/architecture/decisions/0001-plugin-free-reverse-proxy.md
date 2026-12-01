@@ -1,6 +1,6 @@
 # ADR-0001: Plugin-Free Reverse-Proxy Localization
 
-[Documentation Index](../../guide.md) · [ADR Index](README.md)
+[한국어](0001-plugin-free-reverse-proxy.ko.md) · [Documentation Index](../../guide.md) · [ADR Index](README.md)
 
 - **Status**: Accepted
 - **Date**: 2026-11-30

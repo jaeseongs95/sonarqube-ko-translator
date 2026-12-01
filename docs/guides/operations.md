@@ -12,20 +12,28 @@ This guide explains how to run `sonarqube-ko-translator` as a `systemd` service,
 
 ## Register the systemd Service
 
-1. Copy [`systemd/sonarqube-l10n-proxy.service`](../../systemd/sonarqube-l10n-proxy.service) to `/etc/systemd/system/`:
+1. Create the dedicated unprivileged service user and grant ownership of the installation and work directories:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin sonarqube-l10n
+sudo mkdir -p /opt/sonarqube-l10n/work
+sudo chown -R sonarqube-l10n:sonarqube-l10n /opt/sonarqube-l10n
+```
+
+2. Copy [`systemd/sonarqube-l10n-proxy.service`](../../systemd/sonarqube-l10n-proxy.service) to `/etc/systemd/system/`. The unit runs as `sonarqube-l10n` with systemd filesystem and capability sandboxing enabled:
 
 ```bash
 sudo cp systemd/sonarqube-l10n-proxy.service /etc/systemd/system/sonarqube-l10n-proxy.service
 ```
 
-2. Verify that `ExecStart` points to your Java 25 binary and adjust memory flags if needed, then enable and start the service:
+3. Verify that `ExecStart` points to your Java 25 binary and adjust memory flags if needed, then enable and start the service:
 
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now sonarqube-l10n-proxy.service
 ```
 
-3. Check service status and logs:
+4. Check service status and logs:
 
 ```bash
 sudo systemctl status sonarqube-l10n-proxy.service --no-pager
@@ -34,9 +42,17 @@ sudo journalctl -u sonarqube-l10n-proxy.service -n 50 --no-pager
 
 ## Front the Proxy with Nginx TLS
 
-Configure your external virtual host to forward traffic to `127.0.0.1:9000` while preserving `Accept-Language` and supporting large analysis report uploads (`256MB` limit matches `application.yml`):
+Configure your external virtual host to deny administrative endpoints (`/_l10n/` and `/actuator/`) at the edge and forward SonarQube traffic to `127.0.0.1:9000` while preserving `Accept-Language` and supporting large analysis report uploads (`256MB` limit matches `application.yml`):
 
 ```nginx
+location ^~ /_l10n/ {
+    return 403;
+}
+
+location ^~ /actuator/ {
+    return 403;
+}
+
 location / {
     proxy_pass http://127.0.0.1:9000;
     proxy_set_header Host $host;
@@ -91,7 +107,7 @@ curl -sf -H "Accept-Language: ko-KR" "http://127.0.0.1:9000/api/rules/search?ps=
 
 | Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `403 Forbidden` from `POST /_l10n/reload` | Caller IP is not loopback (`127.0.0.1`, `::1`, or `0:0:0:0:0:0:0:1`) | Run `curl` locally on the proxy host instead of through an external URL |
+| `403 Forbidden` from `POST /_l10n/reload` or `/actuator/*` | Request is not direct loopback or includes proxy forwarding headers | Call `http://127.0.0.1:9000` directly on the proxy host without forwarding headers |
 | Browser continues showing stale English UI after cache reload | Browser cached `messages-*.js` or HTTP `304` before update | Hard-refresh browser (`Ctrl+Shift+R`) and verify `GET /api/l10n/index?locale=ko&ts=1` returns HTTP `200` with `"effectiveLocale":"ko"` |
 | Issue effort stays `5 min` or `10 min` | Intentional behavior; SonarQube JS parses `issue.effort` via `/[a-zA-Z]+/g` | No action required; `work_duration.*` labels are localized instead |
 | API client or CLI receives English rule descriptions | Request lacks `Accept-Language: ko*` header | Intended fail-open isolation for non-Korean automation clients; add `Accept-Language: ko-KR` to request Korean output |

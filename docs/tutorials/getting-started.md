@@ -72,7 +72,7 @@ java -Xmx256m -Xms128m -jar /opt/sonarqube-l10n/sonarqube-ko-translator.jar
 Expected startup log includes:
 
 ```text
-Loaded l10n cache: ruleNames=11895, ruleSections=18945, dashboards=17, uiMessages=9375, issueMessages=0, issueTemplateRules=1834
+Loaded l10n cache: ruleNames=11895, ruleSections=18945, dashboards=17, uiMessages=9375, issueMessages=0, issueTemplateRules=1835
 ```
 
 ## Step 5: Verify health and localization
