@@ -22,6 +22,8 @@ import tools.jackson.databind.node.ObjectNode;
 @Component
 public class IssueMessageTranslator {
 
+    static final int MAX_TEMPLATE_MESSAGE_LENGTH = 4096;
+
     public record FormattingSpan(int start, int end, String type) {
     }
 
@@ -39,7 +41,7 @@ public class IssueMessageTranslator {
 
         // Tier 1: exact message lookup
         String exact = snap.issueMessages().get(new IssueMsgKey(rk, srcMessage));
-        if (exact == null && !rk.isEmpty()) {
+        if (exact == null && !"*".equals(rk)) {
             exact = snap.issueMessages().get(new IssueMsgKey("*", srcMessage));
         }
         if (exact != null && !exact.isBlank()) {
@@ -99,7 +101,7 @@ public class IssueMessageTranslator {
     }
 
     private TranslatedMessage tryTemplates(List<CompiledIssueTemplate> candidates, String srcMessage, ArrayNode formattingsNode) {
-        if (candidates == null || candidates.isEmpty()) {
+        if (candidates == null || candidates.isEmpty() || srcMessage.length() > MAX_TEMPLATE_MESSAGE_LENGTH) {
             return null;
         }
         for (CompiledIssueTemplate tpl : candidates) {

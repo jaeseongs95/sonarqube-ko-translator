@@ -5,12 +5,31 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=sonarqube-l10n
+Group=sonarqube-l10n
+WorkingDirectory=/opt/sonarqube-l10n
 EnvironmentFile=/opt/sonarqube-l10n/.env
 # Adjust path to your installed Java 25 binary (e.g., /usr/bin/java or /opt/jdk-25/bin/java)
 ExecStart=/usr/bin/java -Xmx256m -Xms128m -jar /opt/sonarqube-l10n/sonarqube-ko-translator.jar
 Restart=on-failure
 RestartSec=3
 SuccessExitStatus=143
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/sonarqube-l10n/work
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

@@ -23,8 +23,7 @@ public class L10nAdminController {
 
     @PostMapping("/_l10n/reload")
     public ResponseEntity<Map<String, Object>> reload(HttpServletRequest request) {
-        String remote = request.getRemoteAddr();
-        if (!"127.0.0.1".equals(remote) && !"::1".equals(remote) && !"0:0:0:0:0:0:0:1".equals(remote)) {
+        if (!LoopbackAccessFilter.isDirectLoopback(request)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Forbidden"));
         }
         boolean reloaded = cacheReloader.reload(true);

@@ -14,6 +14,7 @@ public class L10nAppProperties {
     private String sonarDbPassword = "";
     private String workDir = "/opt/sonarqube-l10n/work";
     private String dockerBin = "/usr/bin/docker";
+    private long maxTransformBytes = 33_554_432L;
 
     public String getUpstreamUrl() {
         return upstreamUrl;
@@ -85,5 +86,13 @@ public class L10nAppProperties {
 
     public void setDockerBin(String dockerBin) {
         this.dockerBin = dockerBin;
+    }
+
+    public long getMaxTransformBytes() {
+        return maxTransformBytes;
+    }
+
+    public void setMaxTransformBytes(long maxTransformBytes) {
+        this.maxTransformBytes = maxTransformBytes;
     }
 }

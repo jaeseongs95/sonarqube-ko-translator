@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.sonarkotranslator.cache;
 
+import io.github.jaeseongs95.sonarkotranslator.sync.IssueTemplateCompiler;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -146,6 +147,10 @@ public class L10nCacheService implements L10nCacheReader, L10nCacheReloader {
                     String regex = rs.getString("match_regex");
                     String koTpl = rs.getString("ko_template");
                     int prio = rs.getInt("priority");
+                    if (!IssueTemplateCompiler.isLinearSafeRegex(regex)) {
+                        log.warn("Skipping unsafe non-linear issue template regex for {}", rk);
+                        return null;
+                    }
                     try {
                         Pattern compiled = Pattern.compile(regex);
                         rawTemplates.computeIfAbsent(rk, _k -> new ArrayList<>())
