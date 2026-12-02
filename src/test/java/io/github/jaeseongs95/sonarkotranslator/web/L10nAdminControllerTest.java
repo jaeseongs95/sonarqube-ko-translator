@@ -109,7 +109,7 @@ class L10nAdminControllerTest {
     }
 
     @Test
-    void normalizesEncodedMatrixDotBackslashAndCaseVariants() {
+    void normalizesEncodedMatrixDotBackslashAndCaseVariants() throws Exception {
         assertEquals("", LoopbackAccessFilter.normalizePath(null));
         assertEquals("", LoopbackAccessFilter.normalizePath(""));
         assertFalse(LoopbackAccessFilter.isProtectedPath(null));
@@ -125,6 +125,14 @@ class L10nAdminControllerTest {
         assertEquals("/_l10n/reload", LoopbackAccessFilter.normalizePath("/_l10n%3ba=1/reload"));
         assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/foo/../actuator/health"));
         assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/foo/..;a=1/actuator/health"));
+        assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/actuator;a=%5c../health"));
+        assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/actuator;a=%252f../health"));
+        assertEquals("/_l10n/reload", LoopbackAccessFilter.normalizePath("/_l10n;a=%252f../reload"));
+        assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/actuator;a=\\../health"));
+        assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/actuator;a=%2f../health"));
+        assertEquals("/_l10n/reload", LoopbackAccessFilter.normalizePath("/_l10n%3ba=%252f../reload"));
+        assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/%61ctuator;a=%252f../health"));
+        assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/foo/..;a=%252f/actuator/health"));
         assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/./actuator/health"));
         assertEquals("/actuator/health", LoopbackAccessFilter.normalizePath("/../actuator/health"));
         assertEquals("/_l10n/reload", LoopbackAccessFilter.normalizePath("\\_l10n\\reload"));
@@ -145,6 +153,14 @@ class L10nAdminControllerTest {
                 "/actuator;a=1/health",
                 "/_l10n;v=1",
                 "/actuator;v=1",
+                "/actuator;a=%5c../health",
+                "/actuator;a=%252f../health",
+                "/_l10n;a=%252f../reload",
+                "/actuator;a=\\../health",
+                "/actuator;a=%2f../health",
+                "/_l10n%3ba=%252f../reload",
+                "/%61ctuator;a=%252f../health",
+                "/foo/..;a=%252f/actuator/health",
                 "/%61ctuator/health",
                 "/%5fl10n/reload",
                 "/%5Fl10n/reload",
@@ -159,6 +175,22 @@ class L10nAdminControllerTest {
         )) {
             assertTrue(LoopbackAccessFilter.isProtectedPath(protectedVariant),
                     "Expected protected path: " + protectedVariant);
+        }
+
+        LoopbackAccessFilter matrixFilter = new LoopbackAccessFilter();
+        for (String bypassCandidate : List.of(
+                "/actuator;a=%5c../health",
+                "/actuator;a=%252f../health",
+                "/_l10n;a=%252f../reload"
+        )) {
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", bypassCandidate);
+            req.setServletPath("");
+            req.setRemoteAddr("127.0.0.1");
+            req.addHeader("X-Forwarded-For", "127.0.0.1");
+            assertFalse(matrixFilter.shouldNotFilter(req), "Filter must protect: " + bypassCandidate);
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            matrixFilter.doFilter(req, resp, new MockFilterChain());
+            assertEquals(403, resp.getStatus(), "Filter must block spoofed request: " + bypassCandidate);
         }
 
         assertFalse(LoopbackAccessFilter.isProtectedPath("/api/rules/show"));

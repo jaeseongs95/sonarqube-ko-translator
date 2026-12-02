@@ -164,30 +164,40 @@ public class LoopbackAccessFilter extends OncePerRequestFilter {
             return "";
         }
         String path = stripQueryAndFragment(rawPath);
-        for (int pass = 0; pass < MAX_DECODE_PASSES; pass++) {
-            String decoded = percentDecode(path);
-            if (decoded.equals(path)) {
-                break;
-            }
-            path = decoded;
-        }
-        path = path.replace('\\', '/');
         Deque<String> segments = new ArrayDeque<>();
-        for (String seg : path.split("/")) {
-            int semi = seg.indexOf(';');
-            String clean = semi >= 0 ? seg.substring(0, semi) : seg;
-            if (clean.isEmpty() || ".".equals(clean)) {
-                continue;
-            }
-            if ("..".equals(clean)) {
-                if (!segments.isEmpty()) {
-                    segments.removeLast();
+        for (String rawSeg : path.split("/")) {
+            String decoded = decodeSegment(stripMatrixParams(rawSeg));
+            for (String sub : decoded.replace('\\', '/').split("/")) {
+                if (sub.isEmpty() || ".".equals(sub)) {
+                    continue;
                 }
-            } else {
-                segments.addLast(clean);
+                if ("..".equals(sub)) {
+                    if (!segments.isEmpty()) {
+                        segments.removeLast();
+                    }
+                } else {
+                    segments.addLast(sub);
+                }
             }
         }
         return ("/" + String.join("/", segments)).toLowerCase(Locale.ROOT);
+    }
+
+    private static String stripMatrixParams(String segment) {
+        int semi = segment.indexOf(';');
+        return semi >= 0 ? segment.substring(0, semi) : segment;
+    }
+
+    private static String decodeSegment(String segment) {
+        String current = segment;
+        for (int pass = 0; pass < MAX_DECODE_PASSES; pass++) {
+            String next = percentDecode(current);
+            if (next.equals(current)) {
+                break;
+            }
+            current = stripMatrixParams(next);
+        }
+        return current;
     }
 
     private static String stripQueryAndFragment(String rawPath) {

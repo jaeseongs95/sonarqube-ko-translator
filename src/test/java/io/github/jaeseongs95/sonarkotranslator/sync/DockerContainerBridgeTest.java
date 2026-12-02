@@ -103,9 +103,32 @@ class DockerContainerBridgeTest {
         props.setSonarContainer("sonarqube");
 
         DockerContainerBridge smallCapBridge = new DockerContainerBridge(props, Duration.ofSeconds(5), 64);
-        assertThatThrownBy(() -> smallCapBridge.exec("cat large"))
+        for (int i = 0; i < 10; i++) {
+            assertThatThrownBy(() -> smallCapBridge.exec("cat large"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("exceeded maximum allowed bytes");
+        }
+
+        Path okBin = createStubBin(
+                tempDir,
+                "exact-docker",
+                "@echo exact-1234\r\n",
+                "#!/bin/sh\nprintf 'exact-1234\\n'\n"
+        );
+        props.setDockerBin(okBin.toString());
+        String baseline = new DockerContainerBridge(props, Duration.ofSeconds(5), 1024).exec("ok");
+        int exactBytes = baseline.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+
+        DockerContainerBridge exactCapBridge = new DockerContainerBridge(props, Duration.ofSeconds(5), exactBytes);
+        assertThat(exactCapBridge.exec("ok")).isEqualTo(baseline);
+
+        DockerContainerBridge oneBelowBridge = new DockerContainerBridge(props, Duration.ofSeconds(5), exactBytes - 1);
+        assertThatThrownBy(() -> oneBelowBridge.exec("ok"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("exceeded maximum allowed bytes");
+
+        DockerContainerBridge maxIntCapBridge = new DockerContainerBridge(props, Duration.ofSeconds(5), Integer.MAX_VALUE);
+        assertThat(maxIntCapBridge.exec("ok")).isEqualTo(baseline);
     }
 
     @Test

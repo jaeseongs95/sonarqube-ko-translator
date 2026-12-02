@@ -213,7 +213,13 @@ class H2GatewayRoutesIntegrationTest {
         assertEquals(403, spoofedLoopbackForward.statusCode());
 
         // Real Tomcat 11 matrix parameters, percent-encoding, root paths, and ForwardedHeaderFilter spoofing
-        for (String getPath : List.of("/actuator;a=1/health", "/%61ctuator/health", "/actuator;a=1")) {
+        for (String getPath : List.of(
+                "/actuator;a=1/health",
+                "/%61ctuator/health",
+                "/actuator;a=1",
+                "/actuator;a=%5c../health",
+                "/actuator;a=%252f../health"
+        )) {
             HttpResponse<String> xffBlocked = http.send(HttpRequest.newBuilder()
                     .uri(URI.create("http://127.0.0.1:" + serverPort + getPath))
                     .header("X-Forwarded-For", "127.0.0.1")
@@ -233,7 +239,13 @@ class H2GatewayRoutesIntegrationTest {
                 .GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(403, rootActuatorHostHeader.statusCode());
 
-        for (String postPath : List.of("/_l10n;a=1/reload", "/%5fl10n/reload", "/%5Fl10n/reload", "/_l10n;a=1")) {
+        for (String postPath : List.of(
+                "/_l10n;a=1/reload",
+                "/%5fl10n/reload",
+                "/%5Fl10n/reload",
+                "/_l10n;a=1",
+                "/_l10n;a=%252f../reload"
+        )) {
             HttpResponse<String> postBlocked = http.send(HttpRequest.newBuilder()
                     .uri(URI.create("http://127.0.0.1:" + serverPort + postPath))
                     .header("X-Real-IP", "127.0.0.1")

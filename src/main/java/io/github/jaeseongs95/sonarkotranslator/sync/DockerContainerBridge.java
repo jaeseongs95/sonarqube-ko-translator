@@ -109,8 +109,8 @@ public class DockerContainerBridge implements ContainerBridge {
         AtomicReference<byte[]> outBytes = new AtomicReference<>(new byte[0]);
         Thread reader = Thread.ofVirtual().start(() -> {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[Math.min(8192, maxOutputBytes + 1)];
-            int total = 0;
+            byte[] buf = new byte[(int) Math.min(8192L, (long) maxOutputBytes + 1L)];
+            long total = 0L;
             try (InputStream is = p.getInputStream()) {
                 int n;
                 while ((n = is.read(buf)) != -1) {
@@ -128,21 +128,27 @@ public class DockerContainerBridge implements ContainerBridge {
                 outBytes.set(baos.toByteArray());
             }
         });
-        boolean finished = p.waitFor(commandTimeout.toMillis(), TimeUnit.MILLISECONDS);
-        if (!finished || outputExceeded.get()) {
-            p.destroyForcibly();
-            reader.join(1000);
+        try {
+            boolean finished = p.waitFor(commandTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+            }
+            reader.join(2000);
             if (outputExceeded.get()) {
                 throw new IllegalStateException(
                         failurePrefix + ": output exceeded maximum allowed bytes (" + maxOutputBytes + ")");
             }
-            throw new IllegalStateException(failurePrefix + ": timed out after " + commandTimeout.toSeconds() + "s");
+            if (!finished) {
+                throw new IllegalStateException(
+                        failurePrefix + ": timed out after " + commandTimeout.toSeconds() + "s");
+            }
+            String out = new String(outBytes.get(), StandardCharsets.UTF_8);
+            if (p.exitValue() != 0) {
+                throw new IllegalStateException(failurePrefix + ": " + out);
+            }
+            return out;
+        } finally {
+            p.destroyForcibly();
         }
-        reader.join(2000);
-        String out = new String(outBytes.get(), StandardCharsets.UTF_8);
-        if (p.exitValue() != 0) {
-            throw new IllegalStateException(failurePrefix + ": " + out);
-        }
-        return out;
     }
 }
