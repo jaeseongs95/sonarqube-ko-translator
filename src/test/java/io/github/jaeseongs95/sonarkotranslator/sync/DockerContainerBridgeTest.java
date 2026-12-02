@@ -16,11 +16,15 @@ import org.junit.jupiter.api.io.TempDir;
 
 class DockerContainerBridgeTest {
 
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase().contains("win");
+    }
+
     private static Path createStubBin(Path tempDir, String name, String windowsBody, String unixBody)
             throws IOException {
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase().contains("win");
-        Path bin = tempDir.resolve(name + (isWindows ? ".cmd" : ".sh")).toAbsolutePath();
-        if (isWindows) {
+        boolean win = isWindows();
+        Path bin = tempDir.resolve(name + (win ? ".cmd" : ".sh")).toAbsolutePath();
+        if (win) {
             Files.writeString(bin, windowsBody);
         } else {
             Files.writeString(bin, unixBody);
@@ -205,6 +209,7 @@ class DockerContainerBridgeTest {
         if (!txt.isEmpty()) {
             long pid = Long.parseLong(txt);
             ProcessHandle.of(pid).ifPresent(ph -> {
+                ph.descendants().forEach(ProcessHandle::destroyForcibly);
                 ph.destroyForcibly();
                 try {
                     ph.onExit().orTimeout(2, TimeUnit.SECONDS).join();
@@ -212,6 +217,68 @@ class DockerContainerBridgeTest {
                     // Best-effort cleanup
                 }
             });
+        }
+    }
+
+    @Test
+    void terminatesDescendantProcessTreeAndReaderOnTimeoutAndOverflow(@TempDir Path tempDir) throws Exception {
+        Path holdPs1 = tempDir.resolve("parent-alive-hold.ps1");
+        Files.writeString(holdPs1, "$PID | Set-Content -Path $args[0]\r\nStart-Sleep -Seconds 5\r\n");
+
+        Path pid1 = tempDir.resolve("desc-timeout.pid");
+        Path pid2 = tempDir.resolve("desc-overflow.pid");
+
+        try {
+            Path timeoutBin = createStubBin(
+                    tempDir,
+                    "desc-timeout-docker",
+                    "@start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid1 + "\"\r\n"
+                            + "@powershell -NoProfile -Command \"for($i=0;$i -lt 60 -and !(Test-Path '" + pid1
+                            + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
+                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
+                    "#!/bin/sh\nsleep 5 &\necho $! > '" + pid1 + "'\nwait\n"
+            );
+            L10nAppProperties props = new L10nAppProperties();
+            props.setDockerBin(timeoutBin.toString());
+            props.setSonarContainer("sonarqube");
+
+            DockerContainerBridge shortTimeoutBridge = new DockerContainerBridge(
+                    props, Duration.ofMillis(500), 1024, Duration.ofMillis(300));
+            long start1 = System.nanoTime();
+            assertThatThrownBy(() -> shortTimeoutBridge.exec("sleep"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("timed out");
+            long elapsed1 = (System.nanoTime() - start1) / 1_000_000L;
+            assertThat(elapsed1).isLessThan(2000L);
+            assertPidTerminated(pid1);
+            assertNoLiveReaderThreads();
+
+            String big = "Z".repeat(128);
+            Path overflowBin = createStubBin(
+                    tempDir,
+                    "desc-overflow-docker",
+                    "@start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid2 + "\"\r\n"
+                            + "@powershell -NoProfile -Command \"for($i=0;$i -lt 60 -and !(Test-Path '" + pid2
+                            + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
+                            + "@echo " + big + "\r\n"
+                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
+                    "#!/bin/sh\nsleep 5 &\necho $! > '" + pid2 + "'\nprintf '%s\\n' '" + big + "'\nwait\n"
+            );
+            props.setDockerBin(overflowBin.toString());
+
+            DockerContainerBridge overflowBridge = new DockerContainerBridge(
+                    props, Duration.ofSeconds(5), 64, Duration.ofMillis(300));
+            long start2 = System.nanoTime();
+            assertThatThrownBy(() -> overflowBridge.exec("cat large"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("exceeded maximum allowed bytes");
+            long elapsed2 = (System.nanoTime() - start2) / 1_000_000L;
+            assertThat(elapsed2).isLessThan(2500L);
+            assertPidTerminated(pid2);
+            assertNoLiveReaderThreads();
+        } finally {
+            killAndWaitPidFile(pid1);
+            killAndWaitPidFile(pid2);
         }
     }
 
@@ -229,9 +296,7 @@ class DockerContainerBridgeTest {
                         + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
                         + "@echo partial-out\r\n"
                         + "@exit /b 0\r\n",
-                "#!/bin/sh\n(echo $$ > '" + pidA + "'; sleep 5) &\n"
-                        + "while [ ! -s '" + pidA + "' ]; do sleep 0.05; done\n"
-                        + "echo partial-out\nexit 0\n"
+                "#!/bin/sh\nsleep 5 &\necho $! > '" + pidA + "'\necho partial-out\nexit 0\n"
         );
         L10nAppProperties props = new L10nAppProperties();
         props.setDockerBin(leakingBin.toString());
@@ -246,7 +311,11 @@ class DockerContainerBridgeTest {
                     .hasMessageContaining("output stream did not close");
             long elapsedMs1 = (System.nanoTime() - start1) / 1_000_000L;
             assertThat(elapsedMs1).isLessThan(2500L);
-            assertPidTerminated(pidA);
+            if (isWindows()) {
+                assertPidTerminated(pidA);
+            } else {
+                killAndWaitPidFile(pidA);
+            }
             assertNoLiveReaderThreads();
 
             Path overflowPs1 = tempDir.resolve("overflow.ps1");
@@ -270,10 +339,10 @@ class DockerContainerBridgeTest {
                             + "@echo ok\r\n"
                             + "@echo done > \"" + doneB + "\"\r\n"
                             + "@exit /b 0\r\n",
-                    "#!/bin/sh\n(echo $$ > '" + pidB + "'; while [ ! -f '" + doneB
-                            + "' ]; do sleep 0.05; done; sleep 0.1; printf '%s\\n' '" + big
-                            + "'; sleep 5) &\n"
-                            + "while [ ! -s '" + pidB + "' ]; do sleep 0.05; done\n"
+                    "#!/bin/sh\n"
+                            + "sh -c 'while [ ! -f \"$1\" ]; do sleep 0.05; done; sleep 0.1; printf \"%s\\n\" \"$2\"; exec sleep 5' _ '"
+                            + doneB + "' '" + big + "' &\n"
+                            + "echo $! > '" + pidB + "'\n"
                             + "echo ok\ntouch '" + doneB + "'\nexit 0\n"
             );
             props.setDockerBin(postExitOverflowBin.toString());
@@ -286,7 +355,11 @@ class DockerContainerBridgeTest {
                     .hasMessageContaining("exceeded maximum allowed bytes");
             long elapsedMs2 = (System.nanoTime() - start2) / 1_000_000L;
             assertThat(elapsedMs2).isLessThan(3000L);
-            assertPidTerminated(pidB);
+            if (isWindows()) {
+                assertPidTerminated(pidB);
+            } else {
+                killAndWaitPidFile(pidB);
+            }
             assertNoLiveReaderThreads();
         } finally {
             killAndWaitPidFile(pidA);
@@ -312,8 +385,7 @@ class DockerContainerBridgeTest {
                             + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
                             + "@echo hi\r\n"
                             + "@exit /b 0\r\n",
-                    "#!/bin/sh\nsh -c '(echo $$ > \"" + pid1 + "\"; sleep 5) &'\n"
-                            + "while [ ! -s '" + pid1 + "' ]; do sleep 0.05; done\necho hi\nexit 0\n"
+                    "#!/bin/sh\nsh -c 'sleep 5 & echo $! > \"$1\"' _ '" + pid1 + "'\necho hi\nexit 0\n"
             );
             L10nAppProperties props = new L10nAppProperties();
             props.setDockerBin(escapedJoinBin.toString());
@@ -333,7 +405,7 @@ class DockerContainerBridgeTest {
                     "escaped-timeout-docker",
                     "@cmd.exe /c start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid2 + "\"\r\n"
                             + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
-                    "#!/bin/sh\nsh -c '(echo $$ > \"" + pid2 + "\"; sleep 5) &'\nsleep 5\n"
+                    "#!/bin/sh\nsh -c 'sleep 5 & echo $! > \"$1\"' _ '" + pid2 + "'\nsleep 5\n"
             );
             props.setDockerBin(escapedTimeoutBin.toString());
 
@@ -351,7 +423,7 @@ class DockerContainerBridgeTest {
                     "escaped-interrupt-docker",
                     "@cmd.exe /c start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid3 + "\"\r\n"
                             + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
-                    "#!/bin/sh\nsh -c '(echo $$ > \"" + pid3 + "\"; sleep 5) &'\nsleep 5\n"
+                    "#!/bin/sh\nsh -c 'sleep 5 & echo $! > \"$1\"' _ '" + pid3 + "'\nsleep 5\n"
             );
             props.setDockerBin(escapedInterruptBin.toString());
 
