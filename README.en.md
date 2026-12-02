@@ -13,19 +13,19 @@
 
 ### Issues List & Translated Messages
 
-![Issues list with Korean UI filters and translated issue messages](docs/images/issues-list-ko.png)
+![Issues list with Korean UI filters and translated issue messages](docs/images/screenshot-issues-list.png)
 
 ### Inline Issue Detail ("Where is the issue?")
 
-![Issue location view with inline Korean issue banner and sidebar](docs/images/issue-location-ko.png)
+![Issue location view with inline Korean issue banner and sidebar](docs/images/screenshot-issue-location.png)
 
 ### Rule Explanation ("Why is this an issue?")
 
-![Rule explanation and potential impact translated into Korean with preserved code tags](docs/images/rule-why-ko.png)
+![Rule explanation and potential impact translated into Korean with preserved code tags](docs/images/screenshot-rule-why.png)
 
 ### How to Fix & Translated Code Comments
 
-![How to fix guide with translated noncompliant and compliant code comments](docs/images/rule-how-to-fix-ko.png)
+![How to fix guide with translated noncompliant and compliant code comments](docs/images/screenshot-rule-how-to-fix.png)
 
 ## How It Works
 

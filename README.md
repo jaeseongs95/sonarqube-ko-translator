@@ -13,19 +13,19 @@
 
 ### 이슈 목록 및 번역된 이슈 메시지
 
-![한국어 UI 필터와 번역된 이슈 메시지가 표시된 이슈 목록 화면](docs/images/issues-list-ko.png)
+![한국어 UI 필터와 번역된 이슈 메시지가 표시된 이슈 목록 화면](docs/images/screenshot-issues-list.png)
 
 ### 코드 내 이슈 상세 ("이슈 위치는?")
 
-![소스 코드 내 한국어 이슈 배너와 우측 상세 사이드바 화면](docs/images/issue-location-ko.png)
+![소스 코드 내 한국어 이슈 배너와 우측 상세 사이드바 화면](docs/images/screenshot-issue-location.png)
 
 ### 규칙 설명 ("왜 이슈인가요?")
 
-![코드 태그를 유지한 채 한국어로 번역된 규칙 설명 및 잠재적 영향 화면](docs/images/rule-why-ko.png)
+![코드 태그를 유지한 채 한국어로 번역된 규칙 설명 및 잠재적 영향 화면](docs/images/screenshot-rule-why.png)
 
 ### 수정 방법 및 코드 주석 번역 ("어떻게 수정하나요?")
 
-![비준수·준수 코드 예시 내부 주석까지 한국어로 번역된 수정 안내 화면](docs/images/rule-how-to-fix-ko.png)
+![비준수·준수 코드 예시 내부 주석까지 한국어로 번역된 수정 안내 화면](docs/images/screenshot-rule-how-to-fix.png)
 
 ## 동작 구조
 
