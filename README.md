@@ -19,6 +19,16 @@ flowchart LR
     seeds["Pre-translated Seeds (seed/*.jsonl.gz)"] --> pg
 ```
 
+## Screenshots
+
+| Issues List & Translated Messages | Inline Issue Detail |
+| :---: | :---: |
+| ![Issues list with Korean UI filters and translated issue messages](docs/images/issues-list-ko.png) | ![Issue location view with inline Korean issue banner and sidebar](docs/images/issue-location-ko.png) |
+
+| Rule Explanation ("Why is this an issue?") | How to Fix & Translated Code Comments |
+| :---: | :---: |
+| ![Rule explanation in Korean with translated tables and preserved code tags](docs/images/rule-why-ko.png) | ![How to fix guide with translated noncompliant and compliant code comments](docs/images/rule-how-to-fix-ko.png) |
+
 ## Features
 
 - **Plugin-Free UI & Settings Localization**: Intercepts `GET /api/l10n/index?locale=ko*`, sets `effectiveLocale` to `"ko"`, overlays `ui_l10n_ko`, removes the `ts` query parameter to prevent stale `304 Not Modified` responses after cache reloads, and passes `?locale=en` through untouched.

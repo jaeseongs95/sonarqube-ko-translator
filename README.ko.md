@@ -19,6 +19,16 @@ flowchart LR
     seeds["사전 번역 시드 (seed/*.jsonl.gz)"] --> pg
 ```
 
+## 실행 화면
+
+| 이슈 목록 및 번역된 이슈 메시지 | 코드 내 이슈 상세 ("이슈 위치는?") |
+| :---: | :---: |
+| ![한국어 UI 필터와 번역된 이슈 메시지가 표시된 이슈 목록 화면](docs/images/issues-list-ko.png) | ![소스 코드 내 한국어 이슈 배너와 우측 상세 사이드바 화면](docs/images/issue-location-ko.png) |
+
+| 규칙 설명 ("왜 이슈인가요?") | 수정 방법 및 코드 주석 번역 ("어떻게 수정하나요?") |
+| :---: | :---: |
+| ![코드 태그를 유지한 채 한국어로 번역된 규칙 설명 및 표 화면](docs/images/rule-why-ko.png) | ![비준수·준수 코드 예시 내부 주석까지 한국어로 번역된 수정 안내 화면](docs/images/rule-how-to-fix-ko.png) |
+
 ## 주요 기능
 
 - **플러그인 비의존 UI·설정 한국어화**: `GET /api/l10n/index?locale=ko*` 요청을 가로채 `effectiveLocale`을 `"ko"`로 전환하고 `ui_l10n_ko` 번들을 병합합니다. 캐시 갱신 후 구버전 `304 Not Modified` 응답을 막기 위해 `ts` 파라미터를 제거하며, `?locale=en` 요청은 원문 그대로 통과시킵니다.
