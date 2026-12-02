@@ -370,14 +370,23 @@ class LocalPostgresGatewayIntegrationTest {
         jdbc.sql("DELETE FROM ui_l10n_ko").update();
         jdbc.sql("DELETE FROM rule_l10n_ko").update();
         jdbc.sql("DELETE FROM issue_msg_template_ko").update();
+        // Legacy v1.x/v2.0.0 non-linear row must be pruned automatically by import-seed
+        jdbc.sql("""
+                INSERT INTO issue_msg_template_ko (rule_key, template_sha256, src_template, match_regex, ko_template, priority, status, sonar_version)
+                VALUES ('java:LEGACY', ?, 'Legacy {0}{1}', '^Legacy (.+?)(.+?)$', '구버전 $1$2', 90, 'TRANSLATED', '26.11.0.134175')
+                """)
+                .param(HashUtils.sha256("Legacy {0}{1}"))
+                .update();
         seedArchiveService.importSeed(seedDir);
 
         Integer uiRestored = jdbc.sql("SELECT COUNT(*) FROM ui_l10n_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
         Integer ruleRestored = jdbc.sql("SELECT COUNT(*) FROM rule_l10n_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
         Integer tplRestored = jdbc.sql("SELECT COUNT(*) FROM issue_msg_template_ko WHERE status = 'TRANSLATED'").query(Integer.class).single();
+        Integer legacyRemaining = jdbc.sql("SELECT COUNT(*) FROM issue_msg_template_ko WHERE rule_key = 'java:LEGACY'").query(Integer.class).single();
         assertEquals(5, uiRestored);
         assertEquals(2, ruleRestored);
         assertEquals(1, tplRestored);
+        assertEquals(0, legacyRemaining);
         assertNotNull(HtmlRuleDomService.segmentId("title", ruleNameSrc));
     }
 

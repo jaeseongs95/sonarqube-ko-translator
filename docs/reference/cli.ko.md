@@ -26,8 +26,8 @@ java [jvm-options] -jar sonarqube-ko-translator.jar [command] [--flag value ...]
 | `reconstruct-rules` | `--in <path>` | — | 번역된 세그먼트를 규칙 제목 및 HTML/코드 설명으로 재조립해 `rule_l10n_ko`에 반영 |
 | `extract-issues` | — | `--out` (`/tmp/issue_msg_segments.jsonl.gz`) | 미번역 `issue_msg_ko` 및 `issue_msg_template_ko` 항목을 gzip JSONL로 추출 |
 | `import-issues` | `--in <path>` | — | `issue_msg_ko`(`issue:` 접두사)와 `issue_msg_template_ko`(`tpl:` 접두사) 일괄 갱신 |
-| `export-seed` | — | `--out-dir` (`/opt/sonarqube-l10n/seed`) | `TRANSLATED` UI·규칙·템플릿 데이터를 `.jsonl.gz` 아카이브로 내보내기 |
-| `import-seed` | — | `--seed-dir` (`/opt/sonarqube-l10n/seed`) | 단일 트랜잭션 내에서 ANSI SQL `MERGE INTO`로 `.jsonl.gz` 시드 일괄 적재 |
+| `export-seed` | — | `--out-dir` (`/opt/sonarqube-l10n/seed`) | `TRANSLATED` UI·규칙 및 선형 안전 템플릿 데이터를 `.jsonl.gz` 아카이브로 내보내기 |
+| `import-seed` | — | `--seed-dir` (`/opt/sonarqube-l10n/seed`) | 단일 트랜잭션 내에서 ANSI SQL `MERGE INTO`로 `.jsonl.gz` 시드를 일괄 적재하며, 비선형 이슈 템플릿을 건너뛰고 `issue_msg_template_ko`의 구버전 비안전 잔존 행을 자동 정리 |
 
 ## `sync` 스코프 매트릭스
 

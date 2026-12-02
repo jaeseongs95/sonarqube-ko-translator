@@ -26,8 +26,8 @@ java [jvm-options] -jar sonarqube-ko-translator.jar [command] [--flag value ...]
 | `reconstruct-rules` | `--in <path>` | — | Reassembles rule titles and HTML/code descriptions into `rule_l10n_ko` (`status='TRANSLATED'`) |
 | `extract-issues` | — | `--out` (`/tmp/issue_msg_segments.jsonl.gz`) | Extracts pending `issue_msg_ko` and `issue_msg_template_ko` rows into gzip JSONL |
 | `import-issues` | `--in <path>` | — | Batch-updates `issue_msg_ko` (`issue:` prefix) and `issue_msg_template_ko` (`tpl:` prefix) |
-| `export-seed` | — | `--out-dir` (`/opt/sonarqube-l10n/seed`) | Exports `TRANSLATED` UI, rule, and template tables to portable `.jsonl.gz` archives |
-| `import-seed` | — | `--seed-dir` (`/opt/sonarqube-l10n/seed`) | Upserts `.jsonl.gz` seed files via ANSI SQL `MERGE INTO` inside a single transaction |
+| `export-seed` | — | `--out-dir` (`/opt/sonarqube-l10n/seed`) | Exports `TRANSLATED` UI, rule, and linear-safe template tables to portable `.jsonl.gz` archives |
+| `import-seed` | — | `--seed-dir` (`/opt/sonarqube-l10n/seed`) | Upserts `.jsonl.gz` seed files via ANSI SQL `MERGE INTO` inside a single transaction, skips non-linear issue templates, and prunes legacy unsafe rows from `issue_msg_template_ko` |
 
 ## `sync` Scopes
 

@@ -1,8 +1,12 @@
 package io.github.jaeseongs95.sonarkotranslator.seed;
 
+import io.github.jaeseongs95.sonarkotranslator.sync.IssueTemplateCompiler;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -12,6 +16,7 @@ import tools.jackson.databind.node.ObjectNode;
 @Configuration
 public class SeedDatasetsConfig {
 
+    private static final Logger log = LoggerFactory.getLogger(SeedDatasetsConfig.class);
     private static final String TS_TZ = "TIMESTAMP WITH TIME ZONE";
 
     private static final List<String> UI_COLUMNS = List.of(
@@ -57,9 +62,12 @@ public class SeedDatasetsConfig {
                 () -> jdbc.sql(selectSql)
                         .query((rs, _i) -> JsonFileSupport.rowToObjectNode(objectMapper, rs, UI_COLUMNS))
                         .list(),
-                d -> jdbc.sql(mergeSql)
-                        .params(JsonFileSupport.extractStringFields(d, UI_COLUMNS))
-                        .update()
+                d -> {
+                    jdbc.sql(mergeSql)
+                            .params(JsonFileSupport.extractStringFields(d, UI_COLUMNS))
+                            .update();
+                    return true;
+                }
         );
     }
 
@@ -77,9 +85,12 @@ public class SeedDatasetsConfig {
                 () -> jdbc.sql(selectSql)
                         .query((rs, _i) -> JsonFileSupport.rowToObjectNode(objectMapper, rs, RULE_COLUMNS))
                         .list(),
-                d -> jdbc.sql(mergeSql)
-                        .params(JsonFileSupport.extractStringFields(d, RULE_COLUMNS))
-                        .update()
+                d -> {
+                    jdbc.sql(mergeSql)
+                            .params(JsonFileSupport.extractStringFields(d, RULE_COLUMNS))
+                            .update();
+                    return true;
+                }
         );
     }
 
@@ -98,21 +109,64 @@ public class SeedDatasetsConfig {
                 objectMapper,
                 () -> jdbc.sql(selectSql)
                         .query((rs, _i) -> {
+                            String matchRegex = rs.getString("match_regex");
+                            if (!IssueTemplateCompiler.isLinearSafeRegex(matchRegex)) {
+                                log.warn("Skipping unsafe non-linear issue template regex during seed export for {}",
+                                        rs.getString("rule_key"));
+                                return null;
+                            }
                             ObjectNode node = JsonFileSupport.rowToObjectNode(objectMapper, rs, ISSUE_TPL_STR_COLUMNS);
                             node.put("priority", rs.getInt("priority"));
                             return node;
                         })
-                        .list(),
-                d -> jdbc.sql(mergeSql)
-                        .params(
-                                d.get("rule_key").asString(), d.get("template_sha256").asString(),
-                                d.get("src_template").asString(), d.get("match_regex").asString(),
-                                d.get("ko_template").asString(), d.path("priority").asInt(100),
-                                d.get("status").asString(), d.get("sonar_version").asString(),
-                                d.get("rgsn_dttm").asString(), d.get("modi_dttm").asString()
-                        )
-                        .update()
+                        .list()
+                        .stream()
+                        .filter(Objects::nonNull)
+                        .toList(),
+                d -> {
+                    String matchRegex = d.path("match_regex").asString(null);
+                    if (!IssueTemplateCompiler.isLinearSafeRegex(matchRegex)) {
+                        log.warn("Skipping unsafe non-linear issue template regex during seed import for {}",
+                                d.path("rule_key").asString("<unknown>"));
+                        return false;
+                    }
+                    jdbc.sql(mergeSql)
+                            .params(
+                                    d.get("rule_key").asString(), d.get("template_sha256").asString(),
+                                    d.get("src_template").asString(), matchRegex,
+                                    d.get("ko_template").asString(), d.path("priority").asInt(100),
+                                    d.get("status").asString(), d.get("sonar_version").asString(),
+                                    d.get("rgsn_dttm").asString(), d.get("modi_dttm").asString()
+                            )
+                            .update();
+                    return true;
+                },
+                () -> pruneUnsafeIssueTemplates(jdbc)
         );
+    }
+
+    private static void pruneUnsafeIssueTemplates(JdbcClient jdbc) {
+        record TemplateKey(String ruleKey, String templateSha256) {
+        }
+        List<TemplateKey> unsafeKeys = jdbc.sql("""
+                SELECT rule_key, template_sha256, match_regex
+                  FROM issue_msg_template_ko
+                """)
+                .query((rs, _i) -> IssueTemplateCompiler.isLinearSafeRegex(rs.getString("match_regex"))
+                        ? null
+                        : new TemplateKey(rs.getString("rule_key"), rs.getString("template_sha256")))
+                .list()
+                .stream()
+                .filter(Objects::nonNull)
+                .toList();
+        for (TemplateKey key : unsafeKeys) {
+            jdbc.sql("DELETE FROM issue_msg_template_ko WHERE rule_key = ? AND template_sha256 = ?")
+                    .params(key.ruleKey(), key.templateSha256())
+                    .update();
+        }
+        if (!unsafeKeys.isEmpty()) {
+            log.info("Pruned {} legacy unsafe issue template row(s) from issue_msg_template_ko", unsafeKeys.size());
+        }
     }
 
     private static String buildSelectExportSql(String table, List<String> allCols, String nonNullCol, String orderBy) {

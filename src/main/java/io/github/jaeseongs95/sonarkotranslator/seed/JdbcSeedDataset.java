@@ -2,7 +2,7 @@ package io.github.jaeseongs95.sonarkotranslator.seed;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -15,7 +15,8 @@ public class JdbcSeedDataset implements SeedDataset {
     private final int order;
     private final ObjectMapper objectMapper;
     private final Supplier<List<ObjectNode>> exporter;
-    private final Consumer<JsonNode> importer;
+    private final Predicate<JsonNode> importer;
+    private final Runnable afterImport;
 
     public JdbcSeedDataset(
             String name,
@@ -23,7 +24,19 @@ public class JdbcSeedDataset implements SeedDataset {
             int order,
             ObjectMapper objectMapper,
             Supplier<List<ObjectNode>> exporter,
-            Consumer<JsonNode> importer
+            Predicate<JsonNode> importer
+    ) {
+        this(name, fileName, order, objectMapper, exporter, importer, () -> {});
+    }
+
+    public JdbcSeedDataset(
+            String name,
+            String fileName,
+            int order,
+            ObjectMapper objectMapper,
+            Supplier<List<ObjectNode>> exporter,
+            Predicate<JsonNode> importer,
+            Runnable afterImport
     ) {
         this.name = name;
         this.fileName = fileName;
@@ -31,6 +44,7 @@ public class JdbcSeedDataset implements SeedDataset {
         this.objectMapper = objectMapper;
         this.exporter = exporter;
         this.importer = importer;
+        this.afterImport = afterImport;
     }
 
     @Override
@@ -55,6 +69,13 @@ public class JdbcSeedDataset implements SeedDataset {
 
     @Override
     public int importFrom(Path file) throws Exception {
-        return JsonFileSupport.forEachJsonlGz(objectMapper, file, importer);
+        int[] imported = {0};
+        JsonFileSupport.forEachJsonlGz(objectMapper, file, node -> {
+            if (importer.test(node)) {
+                imported[0]++;
+            }
+        });
+        afterImport.run();
+        return imported[0];
     }
 }

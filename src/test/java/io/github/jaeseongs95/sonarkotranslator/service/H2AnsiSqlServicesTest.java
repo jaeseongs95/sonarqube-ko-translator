@@ -160,15 +160,70 @@ class H2AnsiSqlServicesTest {
                 HashUtils.sha256("Make this MessageDigest a local variable."), tplRegex,
                 HashUtils.sha256("Bad regex"), badRegex,
                 HashUtils.sha256("Unsafe {0}"), "^Unsafe (.+?)$");
-        seedArchiveService.exportSeed(seedDir);
-        seedArchiveService.importSeed(seedDir); // MATCHED path
+        Map<String, Integer> exported = seedArchiveService.exportSeed(seedDir);
+        assertEquals(1, exported.get("issueTemplates")); // filters out java:BAD and java:UNSAFE
+        Map<String, Integer> matchedImported = seedArchiveService.importSeed(seedDir); // MATCHED + prune path
+        assertEquals(1, matchedImported.get("issueTemplates"));
+        assertEquals(1, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_template_ko WHERE status='TRANSLATED'", Integer.class));
+        assertEquals(0, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_template_ko WHERE rule_key IN ('java:BAD','java:UNSAFE')", Integer.class));
+
+        // Verify import-seed skips unsafe non-linear or missing-regex rows in an external seed archive
+        Path mixedSeedDir = tempDir.resolve("mixed-seed");
+        Files.createDirectories(mixedSeedDir);
+        String validRow = mapper.writeValueAsString(Map.of(
+                "rule_key", "java:S9428",
+                "template_sha256", HashUtils.sha256("Make this MessageDigest a local variable."),
+                "src_template", "Make this MessageDigest a local variable.",
+                "match_regex", tplRegex,
+                "ko_template", "템플릿 번역",
+                "priority", 50,
+                "status", "TRANSLATED",
+                "sonar_version", "26.11",
+                "rgsn_dttm", "2026-12-01T00:00:00Z",
+                "modi_dttm", "2026-12-01T00:00:00Z"
+        ));
+        String unsafeRow = mapper.writeValueAsString(Map.of(
+                "rule_key", "java:UNSAFE",
+                "template_sha256", HashUtils.sha256("Unsafe {0}"),
+                "src_template", "Unsafe {0}",
+                "match_regex", "^Unsafe (.+?)$",
+                "ko_template", "안전하지 않은 $1",
+                "priority", 95,
+                "status", "TRANSLATED",
+                "sonar_version", "26.11",
+                "rgsn_dttm", "2026-12-01T00:00:00Z",
+                "modi_dttm", "2026-12-01T00:00:00Z"
+        ));
+        String missingRegexRow = mapper.writeValueAsString(Map.of(
+                "rule_key", "java:MISSING",
+                "template_sha256", HashUtils.sha256("Missing"),
+                "src_template", "Missing",
+                "ko_template", "누락",
+                "status", "TRANSLATED"
+        ));
+        try (OutputStream os = new GZIPOutputStream(Files.newOutputStream(mixedSeedDir.resolve("issue_msg_template_ko.jsonl.gz")))) {
+            os.write((validRow + "\n" + unsafeRow + "\n" + missingRegexRow + "\n").getBytes(StandardCharsets.UTF_8));
+        }
+        Map<String, Integer> mixedImported = seedArchiveService.importSeed(mixedSeedDir);
+        assertEquals(1, mixedImported.get("issueTemplates"));
+        assertEquals(0, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_template_ko WHERE rule_key IN ('java:UNSAFE','java:MISSING')", Integer.class));
+
         tpl.update("DELETE FROM ui_l10n_ko");
         tpl.update("DELETE FROM rule_l10n_ko");
         tpl.update("DELETE FROM issue_msg_template_ko");
-        seedArchiveService.importSeed(seedDir); // NOT MATCHED path
+        seedArchiveService.importSeed(seedDir); // NOT MATCHED path (also covers empty prune list)
         assertEquals(4, tpl.queryForObject("SELECT COUNT(*) FROM ui_l10n_ko WHERE status='TRANSLATED'", Integer.class));
         assertEquals(2, tpl.queryForObject("SELECT COUNT(*) FROM rule_l10n_ko WHERE status='TRANSLATED'", Integer.class));
-        assertEquals(3, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_template_ko WHERE status='TRANSLATED'", Integer.class));
+        assertEquals(1, tpl.queryForObject("SELECT COUNT(*) FROM issue_msg_template_ko WHERE status='TRANSLATED'", Integer.class));
+
+        // Re-insert unsafe/invalid rows directly to verify L10nCacheService defense-in-depth filtering
+        tpl.update("""
+                INSERT INTO issue_msg_template_ko (rule_key, template_sha256, src_template, match_regex, ko_template, priority, status, sonar_version)
+                VALUES ('java:BAD', ?, 'Bad regex', ?, '잘못된 정규식', 90, 'TRANSLATED', '26.11'),
+                       ('java:UNSAFE', ?, 'Unsafe {0}', ?, '안전하지 않은 $1', 95, 'TRANSLATED', '26.11')
+                """,
+                HashUtils.sha256("Bad regex"), badRegex,
+                HashUtils.sha256("Unsafe {0}"), "^Unsafe (.+?)$");
 
         // 2. L10nCacheService coverage (rules, dashboards, uiMessages, issueMessages, templates)
         L10nCacheService cache = new L10nCacheService(jdbc);
