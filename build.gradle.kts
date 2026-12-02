@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "io.github.jaeseongs95"
-version = "2.0.2"
+version = "2.0.3"
 
 java {
     toolchain {
