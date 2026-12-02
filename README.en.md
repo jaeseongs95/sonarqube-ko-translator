@@ -2,7 +2,7 @@
 
 **English** | [한국어](README.md)
 
-> Fully offline Korean localization pack and Spring Cloud Gateway WebMVC reverse proxy for SonarQube Community Build, translating the UI, settings, coding rules, code comments, issues, security hotspots, and analysis warnings without external APIs or a SonarQube plugin JAR.
+> Fully offline Korean localization pack and Spring Cloud Gateway WebMVC reverse proxy for SonarQube Community Build—translating the UI, settings, coding rules, code comments, issues, security hotspots, and analysis warnings without external APIs or a SonarQube plugin JAR, and adapting rapidly to new SonarQube releases via plugin-free proxying and SHA-256 incremental sync.
 
 [![Release](https://img.shields.io/github/v/release/jaeseongs95/sonarqube-ko-translator?style=flat-square)](https://github.com/jaeseongs95/sonarqube-ko-translator/releases)
 [![License](https://img.shields.io/github/license/jaeseongs95/sonarqube-ko-translator?style=flat-square)](LICENSE)
@@ -41,6 +41,7 @@ flowchart LR
 
 ## Features
 
+- **Rapid Adaptation to New SonarQube Releases**: Decoupled from SonarQube's internal plugin APIs, eliminating plugin breakage across upgrades. When a new SonarQube version ships, `sync` diffs `src_sha256` hashes to isolate **only newly added (`PENDING`) or modified (`NEEDS_UPDATE`) entries** while preserving existing translations; untranslated new strings fall through cleanly in English (fail-open) with zero UI disruption and go live without restart via `POST /_l10n/reload`. ([Sync and Translation Guide](docs/guides/sync-and-translate.md))
 - **Plugin-Free UI & Settings Localization**: Intercepts `GET /api/l10n/index?locale=ko*`, sets `effectiveLocale` to `"ko"`, overlays `ui_l10n_ko`, removes the `ts` query parameter to prevent stale `304 Not Modified` responses after cache reloads, and passes `?locale=en` through untouched.
 - **Full Coding Rules & Code Comment Localization**: Translates rule titles, HTML descriptions across 21 languages with Jsoup 1.24.1 DOM traversal (preserving `<code>`, `<a>`, and `<pre>` tags), and `<pre><code>` code comments with RSyntaxTextArea 4.0.2 lexical tokenization.
 - **Two-Tier Issue, Hotspot & Analysis Warning Translation**: Combines Tier 1 exact lookup (`issue_msg_ko`) and Tier 2 `$1..$N` regex template matching (`issue_msg_template_ko` with `messageFormattings` offset recalculation) across issues, security hotspots, execution flows, and Compute Engine/scanner warnings, with Tier 3 fail-open English passthrough.

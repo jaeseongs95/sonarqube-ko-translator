@@ -2,7 +2,7 @@
 
 **한국어** | [English](README.en.md)
 
-> 외부 번역 API 호출이나 별도의 SonarQube 플러그인 JAR 설치 없이 UI·설정·코딩 규칙·코드 주석·이슈·보안 핫스팟·분석 경고를 한국어로 제공하는 SonarQube Community Build용 완전 오프라인 로컬라이징 팩 및 Spring Cloud Gateway WebMVC 리버스 프록시입니다.
+> 외부 번역 API 호출이나 별도의 SonarQube 플러그인 JAR 설치 없이 UI·설정·코딩 규칙·코드 주석·이슈·보안 핫스팟·분석 경고를 한국어로 제공하며, 플러그인 비의존 프록시 구조와 SHA-256 해시 기반 증분 동기화로 신규 SonarQube 버전에도 빠르게 대응하는 완전 오프라인 로컬라이징 팩 및 Spring Cloud Gateway WebMVC 리버스 프록시입니다.
 
 [![Release](https://img.shields.io/github/v/release/jaeseongs95/sonarqube-ko-translator?style=flat-square)](https://github.com/jaeseongs95/sonarqube-ko-translator/releases)
 [![License](https://img.shields.io/github/license/jaeseongs95/sonarqube-ko-translator?style=flat-square)](LICENSE)
@@ -41,6 +41,7 @@ flowchart LR
 
 ## 주요 기능
 
+- **신규 SonarQube 버전 신속 대응**: SonarQube 내부 플러그인 API에 결합되지 않아 업그레이드 시 플러그인 호환성 깨짐이 없습니다. 새 버전이 출시되면 `sync` 커맨드가 `src_sha256` 해시 비교로 **추가(`PENDING`)·변경(`NEEDS_UPDATE`)된 항목만 자동 선별**해 기존 번역은 그대로 보존하고 변경분만 빠르게 번역·반영할 수 있으며, 미번역 신규 항목도 Fail-open 영문 원문 통과로 UI 중단 없이 즉시 운영하고 `POST /_l10n/reload`로 무중단 반영할 수 있습니다. ([동기화 및 번역 가이드](docs/guides/sync-and-translate.ko.md))
 - **플러그인 비의존 UI·설정 한국어화**: `GET /api/l10n/index?locale=ko*` 요청을 가로채 `effectiveLocale`을 `"ko"`로 전환하고 `ui_l10n_ko` 번들을 병합합니다. 캐시 갱신 후 구버전 `304 Not Modified` 응답을 막기 위해 `ts` 파라미터를 제거하며, `?locale=en` 요청은 원문 그대로 통과시킵니다.
 - **전체 코딩 규칙 및 코드 주석 한국어화**: Jsoup 1.24.1 HTML5 DOM 순회(`<code>`, `<a>`, `<pre>` 보존)와 RSyntaxTextArea 4.0.2 어휘 토큰 분석을 통해 21개 언어 코딩 규칙의 제목, 설명, `<pre><code>` 내부 주석까지 번역합니다.
 - **2계층 이슈·보안 핫스팟·분석 경고 번역**: Tier 1 정밀 매칭(`issue_msg_ko`)과 Tier 2 `$1..$N` 정규식 템플릿 치환(`issue_msg_template_ko`, `messageFormattings` 오프셋 재계산)을 결합해 이슈·보안 핫스팟·실행 플로우·CE/스캐너 분석 경고를 번역하며, 미매칭 항목은 Tier 3 Fail-open으로 영문 원문을 반환합니다.
