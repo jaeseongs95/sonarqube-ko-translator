@@ -136,49 +136,6 @@ curl -s "http://127.0.0.1:9000/api/l10n/index?locale=ko" | head -c 120
 
 > **v1.x에서 업그레이드하는 경우**: SonarQube의 `extensions/plugins/` 디렉터리에 남아 있는 `sonar-l10n-ko-plugin-*.jar`를 삭제한 뒤 SonarQube를 재시작하세요. v2.0부터 프록시 단독으로 UI와 설정 한국어화를 제공합니다.
 
-## 주요 설정
-
-| 환경변수 | 필수 | 기본값 | 설명 |
-| --- | :---: | --- | --- |
-| `PROXY_HOST` | 아니오 | `127.0.0.1` | 리버스 프록시 바인딩 주소 |
-| `PROXY_PORT` | 아니오 | `9000` | 리버스 프록시 수신 포트 |
-| `SONAR_L10N_UPSTREAM_URL` | 아니오 | `http://127.0.0.1:9001` | 업스트림 SonarQube 기본 URL |
-| `SPRING_DATASOURCE_URL` | 아니오 | `jdbc:postgresql://127.0.0.1:5433/sonar_l10n_ko` | 로컬라이징 PostgreSQL JDBC URL |
-| `SPRING_DATASOURCE_USERNAME` | 아니오 | `sonar` | `sonar_l10n_ko` 데이터베이스 사용자명 |
-| `SPRING_DATASOURCE_PASSWORD` | 예 | — | `sonar_l10n_ko` 데이터베이스 비밀번호 |
-| `SPRING_SQL_INIT_MODE` | 아니오 | `always` | `schema.sql` 자동 실행 여부 (`always` 또는 `never`) |
-| `SONAR_L10N_RELOAD_INTERVAL_MS` | 아니오 | `60000` | 인메모리 캐시 주기적 갱신 간격(밀리초) |
-| `SONAR_L10N_MAX_TRANSFORM_BYTES` | 아니오 | `33554432` | 응답 변환을 위해 버퍼링하는 최대 JSON 본문 크기(바이트; 초과 시 원문 통과) |
-| `SONAR_L10N_API_URL` | 아니오 | `http://127.0.0.1:9001` | SonarQube API 기본 URL (`sync` CLI 전용) |
-| `SONAR_L10N_SONAR_DB_URL` | 아니오 | `jdbc:postgresql://127.0.0.1:5433/sonarqube` | SonarQube DB 읽기 전용 JDBC URL (`sync` CLI 전용) |
-| `SONAR_L10N_SONAR_DB_USERNAME` | 아니오 | `${SPRING_DATASOURCE_USERNAME}` | SonarQube DB 읽기 전용 사용자명 (`sync` CLI 전용) |
-| `SONAR_L10N_SONAR_DB_PASSWORD` | 아니오 | `${SPRING_DATASOURCE_PASSWORD}` | SonarQube DB 읽기 전용 비밀번호 (`sync` CLI 전용) |
-| `SONAR_L10N_CONTAINER` | 아니오 | `sonarqube` | 번들·JAR 추출 대상 SonarQube 컨테이너 이름 (`sync` CLI 전용) |
-| `SONAR_L10N_WORK_DIR` | 아니오 | `/opt/sonarqube-l10n/work` | 컨테이너 파일 추출용 임시 작업 디렉터리 (`sync` CLI 전용) |
-| `SONAR_L10N_DOCKER_BIN` | 아니오 | `/usr/bin/docker` | Docker CLI 실행 파일 경로 (`sync` CLI 전용) |
-
-## CLI 서브커맨드
-
-모든 CLI 옵션은 공백 구분 형식(`--flag value`, 예: `sync --scope ui`)으로 전달합니다.
-
-| 커맨드 | 설명 |
-| --- | --- |
-| *(인자 없음)* | Spring Cloud Gateway WebMVC 오프라인 리버스 프록시 서버 기동 |
-| `sync [--scope all\|ui\|settings\|dashboards\|rules\|issues\|issue-templates\|warnings] [--settings-json <path>]` | SonarQube DB·컨테이너 번들·분석기 바이트코드에서 원문 변경분(`src_sha256`) 동기화 (`all`은 `ui`, `settings`, `dashboards`, `rules`, `issues`를 실행하며 `issue-templates`와 `warnings`는 별도 지정) |
-| `import-ui --in <path.json>` | 번역된 UI·설정·대시보드 JSON 항목을 `ui_l10n_ko`에 반영 |
-| `extract-rules --out <path.jsonl.gz>` | 미번역(`PENDING` / `NEEDS_UPDATE`) 규칙의 고유 DOM 및 코드 주석 세그먼트 추출 |
-| `reconstruct-rules --in <path.json[.gz]>` | 번역된 세그먼트를 규칙 HTML 및 코드 블록으로 재조립해 `rule_l10n_ko`에 저장 |
-| `extract-issues --out <path.jsonl.gz>` | 미번역 정확 매칭 이슈 메시지(`issue_msg_ko`)와 분석기 템플릿(`issue_msg_template_ko`) 추출 |
-| `import-issues --in <path.json[.gz]>` | 번역된 이슈 메시지(`issue:*`)와 `$1..$N` 템플릿(`tpl:*`) 일괄 반영 |
-| `export-seed --out-dir <dir>` | `TRANSLATED` 상태 데이터를 `ui_l10n_ko.jsonl.gz`, `rule_l10n_ko.jsonl.gz`, `issue_msg_template_ko.jsonl.gz`로 내보내기 |
-| `import-seed --seed-dir <dir>` | ANSI SQL `MERGE INTO`로 시드 아카이브를 PostgreSQL에 일괄 적재 |
-
-DB 또는 시드 변경 후 실행 중인 프록시 캐시를 즉시 갱신하려면 아래 명령을 실행합니다.
-
-```bash
-curl -X POST http://127.0.0.1:9000/_l10n/reload
-```
-
 ## 보안 모델
 
 - 기본값으로 루프백(`127.0.0.1:9000`)에만 바인딩하며, 외부 공개 시에는 TLS 종료 리버스 프록시 뒤에 배치합니다.

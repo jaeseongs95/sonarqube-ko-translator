@@ -136,49 +136,6 @@ Expected health output includes `{"status":"UP"}` and the l10n response starts w
 
 > **Upgrading from v1.x**: Remove any previously installed `sonar-l10n-ko-plugin-*.jar` from SonarQube's `extensions/plugins/` directory and restart SonarQube. The proxy now handles UI and settings localization standalone.
 
-## Configuration
-
-| Env Var | Required | Default | Description |
-| --- | :---: | --- | --- |
-| `PROXY_HOST` | No | `127.0.0.1` | Bind address for the reverse proxy |
-| `PROXY_PORT` | No | `9000` | Listen port for the reverse proxy |
-| `SONAR_L10N_UPSTREAM_URL` | No | `http://127.0.0.1:9001` | Upstream SonarQube base URL |
-| `SPRING_DATASOURCE_URL` | No | `jdbc:postgresql://127.0.0.1:5433/sonar_l10n_ko` | JDBC URL for the localization PostgreSQL database |
-| `SPRING_DATASOURCE_USERNAME` | No | `sonar` | Database username for `sonar_l10n_ko` |
-| `SPRING_DATASOURCE_PASSWORD` | Yes | — | Database password for `sonar_l10n_ko` |
-| `SPRING_SQL_INIT_MODE` | No | `always` | Controls automatic `schema.sql` initialization (`always` or `never`) |
-| `SONAR_L10N_RELOAD_INTERVAL_MS` | No | `60000` | Scheduled in-memory cache refresh interval in milliseconds |
-| `SONAR_L10N_MAX_TRANSFORM_BYTES` | No | `33554432` | Maximum upstream JSON body size in bytes buffered for transformation (larger payloads pass through untouched) |
-| `SONAR_L10N_API_URL` | No | `http://127.0.0.1:9001` | SonarQube API base URL (CLI `sync` only) |
-| `SONAR_L10N_SONAR_DB_URL` | No | `jdbc:postgresql://127.0.0.1:5433/sonarqube` | Read-only SonarQube database JDBC URL (CLI `sync` only) |
-| `SONAR_L10N_SONAR_DB_USERNAME` | No | `${SPRING_DATASOURCE_USERNAME}` | Read-only SonarQube database username (CLI `sync` only) |
-| `SONAR_L10N_SONAR_DB_PASSWORD` | No | `${SPRING_DATASOURCE_PASSWORD}` | Read-only SonarQube database password (CLI `sync` only) |
-| `SONAR_L10N_CONTAINER` | No | `sonarqube` | SonarQube container name for bundle/JAR inspection (CLI `sync` only) |
-| `SONAR_L10N_WORK_DIR` | No | `/opt/sonarqube-l10n/work` | Working directory for temporary container extraction (CLI `sync` only) |
-| `SONAR_L10N_DOCKER_BIN` | No | `/usr/bin/docker` | Docker CLI executable path (CLI `sync` only) |
-
-## CLI Reference
-
-All CLI flags use space-separated syntax (`--flag value`, for example `sync --scope ui`).
-
-| Command | Description |
-| --- | --- |
-| *(no arguments)* | Start the Spring Cloud Gateway WebMVC offline reverse proxy server |
-| `sync [--scope all\|ui\|settings\|dashboards\|rules\|issues\|issue-templates\|warnings] [--settings-json <path>]` | Detect source changes (`src_sha256`) from the SonarQube DB, container bundles, and analyzer bytecode (`all` runs `ui`, `settings`, `dashboards`, `rules`, and `issues`; `issue-templates` and `warnings` are specified explicitly) |
-| `import-ui --in <path.json>` | Import translated UI, settings, or dashboard JSON entries into `ui_l10n_ko` |
-| `extract-rules --out <path.jsonl.gz>` | Extract unique untranslated (`PENDING` / `NEEDS_UPDATE`) rule DOM and code comment segments |
-| `reconstruct-rules --in <path.json[.gz]>` | Reassemble translated segments into full rule HTML/code blocks and store in `rule_l10n_ko` |
-| `extract-issues --out <path.jsonl.gz>` | Extract untranslated exact issue messages (`issue_msg_ko`) and analyzer templates (`issue_msg_template_ko`) |
-| `import-issues --in <path.json[.gz]>` | Import translated exact issue messages (`issue:*`) and `$1..$N` templates (`tpl:*`) |
-| `export-seed --out-dir <dir>` | Export `TRANSLATED` entries to `ui_l10n_ko.jsonl.gz`, `rule_l10n_ko.jsonl.gz`, and `issue_msg_template_ko.jsonl.gz` |
-| `import-seed --seed-dir <dir>` | Bulk-load seed archives into PostgreSQL using ANSI SQL `MERGE INTO` |
-
-To refresh the running proxy cache immediately after DB or seed updates:
-
-```bash
-curl -X POST http://127.0.0.1:9000/_l10n/reload
-```
-
 ## Security Model
 
 - Binds to loopback (`127.0.0.1:9000`) by default; place behind a TLS-terminating reverse proxy when exposing externally.
