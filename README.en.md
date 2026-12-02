@@ -21,7 +21,7 @@
 
 ### Rule Explanation ("Why is this an issue?")
 
-![Rule explanation in Korean with translated tables and preserved code tags](docs/images/rule-why-ko.png)
+![Rule explanation and potential impact translated into Korean with preserved code tags](docs/images/rule-why-ko.png)
 
 ### How to Fix & Translated Code Comments
 
