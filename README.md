@@ -144,7 +144,7 @@ curl -s "http://127.0.0.1:9000/api/l10n/index?locale=ko" | head -c 120
 - 런타임 중 외부 네트워크 API 호출이나 원격 텔레메트리 없이 완전 오프라인으로 동작합니다.
 - Fail-open 파이프라인을 적용해 비한국어 요청과 미매칭 응답은 업스트림 SonarQube 원문을 변경 없이 전달합니다.
 - DB 자격증명은 `chmod 600` 권한의 `.env` 파일로 격리하며, 선택적 `sync` 작업도 SonarQube DB에 대해 읽기 전용 조회만 수행합니다.
-- 취약점 제보 및 지원 버전 정책은 [SECURITY.ko.md](SECURITY.ko.md)를 참고하세요.
+- 취약점 제보 및 지원 버전 정책은 [SECURITY.md](SECURITY.md)를 참고하세요.
 
 ## 문서 안내
 
@@ -161,7 +161,7 @@ curl -s "http://127.0.0.1:9000/api/l10n/index?locale=ko" | head -c 120
 | [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md) | 파이프라인 설계, 원자적 캐시, 보안 경계 및 ADR 안내 |
 | [.env.example](.env.example) | 런타임 및 `sync` CLI 환경변수 샘플 설정 |
 | [systemd/sonarqube-l10n-proxy.service](systemd/sonarqube-l10n-proxy.service) | 프록시 데몬 구동을 위한 표준 `systemd` 유닛 파일 |
-| [SECURITY.ko.md](SECURITY.ko.md) | 보안 정책, 지원 버전 및 비공개 취약점 제보 안내 |
+| [SECURITY.md](SECURITY.md) | 보안 정책, 지원 버전 및 비공개 취약점 제보 안내 |
 | [GitHub Releases](https://github.com/jaeseongs95/sonarqube-ko-translator/releases) | 릴리즈 바이너리, 시드 팩, 체크섬 및 업그레이드 노트 |
 | [LICENSE](LICENSE) | MIT 라이선스 전문 |
 
