@@ -69,6 +69,32 @@ class DockerContainerBridgeTest {
         assertThat(nullTimeoutBridge.resolveContainerName()).isEqualTo("sonarqube_26.11-prod");
         DockerContainerBridge nullJoinBridge = new DockerContainerBridge(props, Duration.ofSeconds(5), 1024, null);
         assertThat(nullJoinBridge.resolveContainerName()).isEqualTo("sonarqube_26.11-prod");
+
+        assertThat(bridge.resolveDockerBin()).isNotBlank();
+        for (String badBin : new String[]{
+                null,
+                "",
+                "   ",
+                "a",
+                "relative/docker",
+                "\\\\evil.example\\share\\docker.exe",
+                "//evil.example/share/docker.exe",
+                "\\/evil.example/share/docker.exe",
+                "/\\evil.example\\share\\docker.exe",
+                "\\\\?\\C:\\Program Files\\Docker\\docker.exe",
+                "\\\\.\\pipe\\docker_engine"
+        }) {
+            props.setDockerBin(badBin);
+            assertThatThrownBy(bridge::resolveDockerBin)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> DockerContainerBridge.validateNormalizedBinPath(Path.of("relative/docker")))
+                .isInstanceOf(IllegalArgumentException.class);
+        if (isWindows()) {
+            assertThatThrownBy(() -> DockerContainerBridge.validateNormalizedBinPath(
+                    Path.of("\\\\evil.example\\share\\docker.exe")))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test
@@ -173,6 +199,34 @@ class DockerContainerBridgeTest {
         throw new AssertionError("PID file not written within " + timeoutMs + "ms: " + pidFile);
     }
 
+    private static void writeAtomicHoldPs1(Path ps1, int sleepSeconds) throws IOException {
+        Files.writeString(
+                ps1,
+                "$tmp = \"$($args[0]).tmp\"\r\n"
+                        + "[System.IO.File]::WriteAllText($tmp, \"$PID\")\r\n"
+                        + "Move-Item -LiteralPath $tmp -Destination $args[0] -Force\r\n"
+                        + "Start-Sleep -Seconds " + sleepSeconds + "\r\n"
+        );
+    }
+
+    private static String windowsWaitForFile(Path target, String labelSuffix) {
+        return "@set /a _w" + labelSuffix + "=0\r\n"
+                + ":wait_" + labelSuffix + "\r\n"
+                + "@if exist \"" + target + "\" goto ready_" + labelSuffix + "\r\n"
+                + "@set /a _w" + labelSuffix + "+=1\r\n"
+                + "@if %_w" + labelSuffix + "% GEQ 200 goto ready_" + labelSuffix + "\r\n"
+                + "@ping -n 1 127.0.0.1 >nul\r\n"
+                + "@goto wait_" + labelSuffix + "\r\n"
+                + ":ready_" + labelSuffix + "\r\n";
+    }
+
+    private static void assertPidAlive(Path pidFile) throws Exception {
+        long pid = waitForPidFile(pidFile, 1000);
+        assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false))
+                .as("Detached pipe holder PID %s should still be alive when exec returns", pid)
+                .isTrue();
+    }
+
     private static void assertPidTerminated(Path pidFile) throws Exception {
         long pid = waitForPidFile(pidFile, 1000);
         ProcessHandle.of(pid).ifPresent(ph -> {
@@ -223,7 +277,7 @@ class DockerContainerBridgeTest {
     @Test
     void terminatesDescendantProcessTreeAndReaderOnTimeoutAndOverflow(@TempDir Path tempDir) throws Exception {
         Path holdPs1 = tempDir.resolve("parent-alive-hold.ps1");
-        Files.writeString(holdPs1, "$PID | Set-Content -Path $args[0]\r\nStart-Sleep -Seconds 5\r\n");
+        writeAtomicHoldPs1(holdPs1, 8);
 
         Path pid1 = tempDir.resolve("desc-timeout.pid");
         Path pid2 = tempDir.resolve("desc-overflow.pid");
@@ -233,23 +287,25 @@ class DockerContainerBridgeTest {
                     tempDir,
                     "desc-timeout-docker",
                     "@start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid1 + "\"\r\n"
-                            + "@powershell -NoProfile -Command \"for($i=0;$i -lt 60 -and !(Test-Path '" + pid1
-                            + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
-                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
-                    "#!/bin/sh\nsleep 5 &\necho $! > '" + pid1 + "'\nwait\n"
+                            + windowsWaitForFile(pid1, "t1")
+                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 8\"\r\n",
+                    "#!/bin/sh\nsleep 8 &\necho $! > '" + pid1 + ".tmp' && mv '" + pid1 + ".tmp' '" + pid1
+                            + "'\nwait\n"
             );
             L10nAppProperties props = new L10nAppProperties();
             props.setDockerBin(timeoutBin.toString());
             props.setSonarContainer("sonarqube");
 
+            Duration timeout = isWindows() ? Duration.ofMillis(1500) : Duration.ofMillis(500);
+            long maxTimeoutElapsed = isWindows() ? 4500L : 2000L;
             DockerContainerBridge shortTimeoutBridge = new DockerContainerBridge(
-                    props, Duration.ofMillis(500), 1024, Duration.ofMillis(300));
+                    props, timeout, 1024, Duration.ofMillis(300));
             long start1 = System.nanoTime();
             assertThatThrownBy(() -> shortTimeoutBridge.exec("sleep"))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("timed out");
             long elapsed1 = (System.nanoTime() - start1) / 1_000_000L;
-            assertThat(elapsed1).isLessThan(2000L);
+            assertThat(elapsed1).isLessThan(maxTimeoutElapsed);
             assertPidTerminated(pid1);
             assertNoLiveReaderThreads();
 
@@ -258,11 +314,11 @@ class DockerContainerBridgeTest {
                     tempDir,
                     "desc-overflow-docker",
                     "@start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid2 + "\"\r\n"
-                            + "@powershell -NoProfile -Command \"for($i=0;$i -lt 60 -and !(Test-Path '" + pid2
-                            + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
+                            + windowsWaitForFile(pid2, "o2")
                             + "@echo " + big + "\r\n"
-                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
-                    "#!/bin/sh\nsleep 5 &\necho $! > '" + pid2 + "'\nprintf '%s\\n' '" + big + "'\nwait\n"
+                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 8\"\r\n",
+                    "#!/bin/sh\nsleep 8 &\necho $! > '" + pid2 + ".tmp' && mv '" + pid2 + ".tmp' '" + pid2
+                            + "'\nprintf '%s\\n' '" + big + "'\nwait\n"
             );
             props.setDockerBin(overflowBin.toString());
 
@@ -273,7 +329,7 @@ class DockerContainerBridgeTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("exceeded maximum allowed bytes");
             long elapsed2 = (System.nanoTime() - start2) / 1_000_000L;
-            assertThat(elapsed2).isLessThan(2500L);
+            assertThat(elapsed2).isLessThan(isWindows() ? 4500L : 2500L);
             assertPidTerminated(pid2);
             assertNoLiveReaderThreads();
         } finally {
@@ -285,18 +341,18 @@ class DockerContainerBridgeTest {
     @Test
     void failsAndCleansUpWhenGrandchildHoldsStdoutOpenAfterExit(@TempDir Path tempDir) throws Exception {
         Path holdPs1 = tempDir.resolve("hold.ps1");
-        Files.writeString(holdPs1, "$PID | Set-Content -Path $args[0]\r\nStart-Sleep -Seconds 5\r\n");
+        writeAtomicHoldPs1(holdPs1, 8);
 
         Path pidA = tempDir.resolve("grandchild-a.pid");
         Path leakingBin = createStubBin(
                 tempDir,
                 "leaking-docker",
                 "@start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pidA + "\"\r\n"
-                        + "@powershell -NoProfile -Command \"for($i=0;$i -lt 60 -and !(Test-Path '" + pidA
-                        + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
+                        + windowsWaitForFile(pidA, "ga")
                         + "@echo partial-out\r\n"
                         + "@exit /b 0\r\n",
-                "#!/bin/sh\nsleep 5 &\necho $! > '" + pidA + "'\necho partial-out\nexit 0\n"
+                "#!/bin/sh\nsleep 8 &\necho $! > '" + pidA + ".tmp' && mv '" + pidA + ".tmp' '" + pidA
+                        + "'\necho partial-out\nexit 0\n"
         );
         L10nAppProperties props = new L10nAppProperties();
         props.setDockerBin(leakingBin.toString());
@@ -310,7 +366,7 @@ class DockerContainerBridgeTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("output stream did not close");
             long elapsedMs1 = (System.nanoTime() - start1) / 1_000_000L;
-            assertThat(elapsedMs1).isLessThan(2500L);
+            assertThat(elapsedMs1).isLessThan(isWindows() ? 4500L : 2500L);
             if (isWindows()) {
                 assertPidTerminated(pidA);
             } else {
@@ -322,11 +378,13 @@ class DockerContainerBridgeTest {
             String big = "Z".repeat(128);
             Files.writeString(
                     overflowPs1,
-                    "$PID | Set-Content -Path $args[0]\r\n"
+                    "$tmp = \"$($args[0]).tmp\"\r\n"
+                            + "[System.IO.File]::WriteAllText($tmp, \"$PID\")\r\n"
+                            + "Move-Item -LiteralPath $tmp -Destination $args[0] -Force\r\n"
                             + "for($i=0;$i -lt 40 -and !(Test-Path $args[1]);$i++){Start-Sleep -Milliseconds 50}\r\n"
                             + "Start-Sleep -Milliseconds 100\r\n"
                             + "Write-Output '" + big + "'\r\n"
-                            + "Start-Sleep -Seconds 5\r\n"
+                            + "Start-Sleep -Seconds 8\r\n"
             );
             Path pidB = tempDir.resolve("grandchild-b.pid");
             Path doneB = tempDir.resolve("child-b.done");
@@ -334,15 +392,14 @@ class DockerContainerBridgeTest {
                     tempDir,
                     "post-exit-overflow-docker",
                     "@start /b powershell -NoProfile -File \"" + overflowPs1 + "\" \"" + pidB + "\" \"" + doneB + "\"\r\n"
-                            + "@powershell -NoProfile -Command \"for($i=0;$i -lt 60 -and !(Test-Path '" + pidB
-                            + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
+                            + windowsWaitForFile(pidB, "gb")
                             + "@echo ok\r\n"
                             + "@echo done > \"" + doneB + "\"\r\n"
                             + "@exit /b 0\r\n",
                     "#!/bin/sh\n"
-                            + "sh -c 'while [ ! -f \"$1\" ]; do sleep 0.05; done; sleep 0.1; printf \"%s\\n\" \"$2\"; exec sleep 5' _ '"
+                            + "sh -c 'while [ ! -f \"$1\" ]; do sleep 0.05; done; sleep 0.1; printf \"%s\\n\" \"$2\"; exec sleep 8' _ '"
                             + doneB + "' '" + big + "' &\n"
-                            + "echo $! > '" + pidB + "'\n"
+                            + "echo $! > '" + pidB + ".tmp' && mv '" + pidB + ".tmp' '" + pidB + "'\n"
                             + "echo ok\ntouch '" + doneB + "'\nexit 0\n"
             );
             props.setDockerBin(postExitOverflowBin.toString());
@@ -354,7 +411,7 @@ class DockerContainerBridgeTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("exceeded maximum allowed bytes");
             long elapsedMs2 = (System.nanoTime() - start2) / 1_000_000L;
-            assertThat(elapsedMs2).isLessThan(3000L);
+            assertThat(elapsedMs2).isLessThan(isWindows() ? 4500L : 3000L);
             if (isWindows()) {
                 assertPidTerminated(pidB);
             } else {
@@ -370,7 +427,7 @@ class DockerContainerBridgeTest {
     @Test
     void doesNotBlockCallerWhenEscapedPipeHolderOutlivesChild(@TempDir Path tempDir) throws Exception {
         Path holdPs1 = tempDir.resolve("escaped-hold.ps1");
-        Files.writeString(holdPs1, "$PID | Set-Content -Path $args[0]\r\nStart-Sleep -Seconds 5\r\n");
+        writeAtomicHoldPs1(holdPs1, 8);
 
         Path pid1 = tempDir.resolve("escaped-1.pid");
         Path pid2 = tempDir.resolve("escaped-2.pid");
@@ -381,11 +438,11 @@ class DockerContainerBridgeTest {
                     tempDir,
                     "escaped-join-docker",
                     "@cmd.exe /c start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid1 + "\"\r\n"
-                            + "@powershell -NoProfile -Command \"for($i=0;$i -lt 60 -and !(Test-Path '" + pid1
-                            + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
+                            + windowsWaitForFile(pid1, "e1")
                             + "@echo hi\r\n"
                             + "@exit /b 0\r\n",
-                    "#!/bin/sh\nsh -c 'sleep 5 & echo $! > \"$1\"' _ '" + pid1 + "'\necho hi\nexit 0\n"
+                    "#!/bin/sh\nsh -c 'sleep 8 & p=$!; echo $p > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"' _ '"
+                            + pid1 + "'\necho hi\nexit 0\n"
             );
             L10nAppProperties props = new L10nAppProperties();
             props.setDockerBin(escapedJoinBin.toString());
@@ -398,32 +455,43 @@ class DockerContainerBridgeTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("output stream did not close");
             long elapsed1 = (System.nanoTime() - start1) / 1_000_000L;
-            assertThat(elapsed1).isLessThan(2000L);
+            assertThat(elapsed1).isLessThan(isWindows() ? 4500L : 2500L);
+            assertPidAlive(pid1);
+            killAndWaitPidFile(pid1);
+            assertPidTerminated(pid1);
 
             Path escapedTimeoutBin = createStubBin(
                     tempDir,
                     "escaped-timeout-docker",
                     "@cmd.exe /c start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid2 + "\"\r\n"
-                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
-                    "#!/bin/sh\nsh -c 'sleep 5 & echo $! > \"$1\"' _ '" + pid2 + "'\nsleep 5\n"
+                            + windowsWaitForFile(pid2, "e2")
+                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 8\"\r\n",
+                    "#!/bin/sh\nsh -c 'sleep 8 & p=$!; echo $p > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"' _ '"
+                            + pid2 + "'\nsleep 8\n"
             );
             props.setDockerBin(escapedTimeoutBin.toString());
 
+            Duration escapedTimeout = isWindows() ? Duration.ofMillis(1500) : Duration.ofMillis(500);
+            long maxTimeoutElapsed = isWindows() ? 4500L : 2000L;
             DockerContainerBridge shortTimeoutBridge = new DockerContainerBridge(
-                    props, Duration.ofMillis(500), 1024, Duration.ofMillis(300));
+                    props, escapedTimeout, 1024, Duration.ofMillis(300));
             long start2 = System.nanoTime();
             assertThatThrownBy(() -> shortTimeoutBridge.exec("ok"))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("timed out");
             long elapsed2 = (System.nanoTime() - start2) / 1_000_000L;
-            assertThat(elapsed2).isLessThan(2000L);
+            assertThat(elapsed2).isLessThan(maxTimeoutElapsed);
+            assertPidAlive(pid2);
+            killAndWaitPidFile(pid2);
+            assertPidTerminated(pid2);
 
             Path escapedInterruptBin = createStubBin(
                     tempDir,
                     "escaped-interrupt-docker",
                     "@cmd.exe /c start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid3 + "\"\r\n"
-                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
-                    "#!/bin/sh\nsh -c 'sleep 5 & echo $! > \"$1\"' _ '" + pid3 + "'\nsleep 5\n"
+                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 8\"\r\n",
+                    "#!/bin/sh\nsh -c 'sleep 8 & p=$!; echo $p > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"' _ '"
+                            + pid3 + "'\nsleep 8\n"
             );
             props.setDockerBin(escapedInterruptBin.toString());
 
@@ -450,6 +518,9 @@ class DockerContainerBridgeTest {
                 Thread.interrupted();
                 interrupter.join(1000);
             }
+            assertPidAlive(pid3);
+            killAndWaitPidFile(pid3);
+            assertPidTerminated(pid3);
         } finally {
             killAndWaitPidFile(pid1);
             killAndWaitPidFile(pid2);

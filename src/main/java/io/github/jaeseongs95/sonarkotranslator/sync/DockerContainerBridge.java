@@ -65,11 +65,35 @@ public class DockerContainerBridge implements ContainerBridge {
     }
 
     public String resolveDockerBin() {
-        Path p = Path.of(props.getDockerBin());
-        if (!p.isAbsolute()) {
-            throw new IllegalArgumentException("docker-bin must be an absolute path: " + p);
+        String raw = props.getDockerBin();
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("docker-bin must not be blank");
         }
-        return p.normalize().toString();
+        String trimmed = raw.trim();
+        if (hasUncOrDevicePrefix(trimmed)) {
+            throw new IllegalArgumentException("docker-bin must not be a UNC or device path: " + trimmed);
+        }
+        return validateNormalizedBinPath(Path.of(trimmed).normalize());
+    }
+
+    static String validateNormalizedBinPath(Path normalized) {
+        if (!normalized.isAbsolute()) {
+            throw new IllegalArgumentException("docker-bin must be an absolute path: " + normalized);
+        }
+        Path root = normalized.getRoot();
+        if (root != null && root.toString().startsWith("\\\\")) {
+            throw new IllegalArgumentException("docker-bin must not be a UNC or device path: " + normalized);
+        }
+        return normalized.toString();
+    }
+
+    private static boolean hasUncOrDevicePrefix(String path) {
+        if (path.length() < 2) {
+            return false;
+        }
+        char c0 = path.charAt(0);
+        char c1 = path.charAt(1);
+        return (c0 == '\\' || c0 == '/') && (c1 == '\\' || c1 == '/');
     }
 
     public String resolveContainerName() {
