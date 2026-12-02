@@ -19,29 +19,41 @@ import org.springframework.stereotype.Component;
 public class DockerContainerBridge implements ContainerBridge {
 
     static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
+    static final Duration DEFAULT_READER_JOIN_TIMEOUT = Duration.ofSeconds(2);
     static final int DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
     private static final Pattern CONTAINER_NAME_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$");
 
     private final L10nAppProperties props;
     private final Duration commandTimeout;
     private final int maxOutputBytes;
+    private final Duration readerJoinTimeout;
 
     @Autowired
     public DockerContainerBridge(L10nAppProperties props) {
-        this(props, DEFAULT_TIMEOUT, DEFAULT_MAX_OUTPUT_BYTES);
+        this(props, DEFAULT_TIMEOUT, DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_READER_JOIN_TIMEOUT);
     }
 
     DockerContainerBridge(L10nAppProperties props, Duration commandTimeout) {
-        this(props, commandTimeout, DEFAULT_MAX_OUTPUT_BYTES);
+        this(props, commandTimeout, DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_READER_JOIN_TIMEOUT);
     }
 
     DockerContainerBridge(L10nAppProperties props, Duration commandTimeout, int maxOutputBytes) {
+        this(props, commandTimeout, maxOutputBytes, DEFAULT_READER_JOIN_TIMEOUT);
+    }
+
+    DockerContainerBridge(
+            L10nAppProperties props,
+            Duration commandTimeout,
+            int maxOutputBytes,
+            Duration readerJoinTimeout
+    ) {
         if (maxOutputBytes <= 0) {
             throw new IllegalArgumentException("maxOutputBytes must be positive: " + maxOutputBytes);
         }
         this.props = props;
         this.commandTimeout = commandTimeout == null ? DEFAULT_TIMEOUT : commandTimeout;
         this.maxOutputBytes = maxOutputBytes;
+        this.readerJoinTimeout = readerJoinTimeout == null ? DEFAULT_READER_JOIN_TIMEOUT : readerJoinTimeout;
     }
 
     @Override
@@ -101,39 +113,62 @@ public class DockerContainerBridge implements ContainerBridge {
         runDocker("docker cp failed", resolveDockerBin(), "cp", resolveContainerName() + ":" + safePath, dest.toString());
     }
 
+    private static void destroyProcessTree(Process process) {
+        process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
+    }
+
+    private static void closeQuietly(InputStream stream) {
+        try {
+            stream.close();
+        } catch (IOException ignored) {
+            // Best-effort stream cleanup
+        }
+    }
+
     private String runDocker(String failurePrefix, String... command) throws IOException, InterruptedException {
         Process p = new ProcessBuilder(command)
                 .redirectErrorStream(true)
                 .start();
+        InputStream stdout = p.getInputStream();
         AtomicBoolean outputExceeded = new AtomicBoolean(false);
         AtomicReference<byte[]> outBytes = new AtomicReference<>(new byte[0]);
         Thread reader = Thread.ofVirtual().start(() -> {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             byte[] buf = new byte[(int) Math.min(8192L, (long) maxOutputBytes + 1L)];
             long total = 0L;
-            try (InputStream is = p.getInputStream()) {
+            try (InputStream is = stdout) {
                 int n;
                 while ((n = is.read(buf)) != -1) {
                     total += n;
                     if (total > maxOutputBytes) {
                         outputExceeded.set(true);
-                        p.destroyForcibly();
+                        destroyProcessTree(p);
                         break;
                     }
                     baos.write(buf, 0, n);
                 }
             } catch (IOException ignored) {
-                // Stream closed when process terminates
+                // Stream closed when process terminates or is forcibly stopped
             } finally {
                 outBytes.set(baos.toByteArray());
             }
         });
+        long joinTimeoutMs = Math.max(1L, readerJoinTimeout.toMillis());
         try {
             boolean finished = p.waitFor(commandTimeout.toMillis(), TimeUnit.MILLISECONDS);
             if (!finished) {
-                p.destroyForcibly();
+                destroyProcessTree(p);
+                closeQuietly(stdout);
             }
-            reader.join(2000);
+            reader.join(joinTimeoutMs);
+            boolean readerTimedOut = reader.isAlive();
+            if (readerTimedOut) {
+                destroyProcessTree(p);
+                closeQuietly(stdout);
+                reader.interrupt();
+                reader.join(500);
+            }
             if (outputExceeded.get()) {
                 throw new IllegalStateException(
                         failurePrefix + ": output exceeded maximum allowed bytes (" + maxOutputBytes + ")");
@@ -142,13 +177,19 @@ public class DockerContainerBridge implements ContainerBridge {
                 throw new IllegalStateException(
                         failurePrefix + ": timed out after " + commandTimeout.toSeconds() + "s");
             }
+            if (readerTimedOut) {
+                throw new IllegalStateException(
+                        failurePrefix + ": output stream did not close within " + joinTimeoutMs + "ms");
+            }
             String out = new String(outBytes.get(), StandardCharsets.UTF_8);
             if (p.exitValue() != 0) {
                 throw new IllegalStateException(failurePrefix + ": " + out);
             }
             return out;
         } finally {
-            p.destroyForcibly();
+            destroyProcessTree(p);
+            closeQuietly(stdout);
+            reader.interrupt();
         }
     }
 }

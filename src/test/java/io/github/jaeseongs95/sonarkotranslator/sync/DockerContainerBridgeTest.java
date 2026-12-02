@@ -60,6 +60,8 @@ class DockerContainerBridgeTest {
                 .isInstanceOf(IllegalArgumentException.class);
         DockerContainerBridge nullTimeoutBridge = new DockerContainerBridge(props, null, 1024);
         assertThat(nullTimeoutBridge.resolveContainerName()).isEqualTo("sonarqube_26.11-prod");
+        DockerContainerBridge nullJoinBridge = new DockerContainerBridge(props, Duration.ofSeconds(5), 1024, null);
+        assertThat(nullJoinBridge.resolveContainerName()).isEqualTo("sonarqube_26.11-prod");
     }
 
     @Test
@@ -148,5 +150,45 @@ class DockerContainerBridgeTest {
         assertThatThrownBy(() -> shortTimeoutBridge.exec("echo hi"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("timed out");
+    }
+
+    @Test
+    void failsAndCleansUpWhenGrandchildHoldsStdoutOpenAfterExit(@TempDir Path tempDir) throws Exception {
+        Path leakingBin = createStubBin(
+                tempDir,
+                "leaking-docker",
+                "@echo partial-out\r\n@start /b powershell -NoProfile -Command \"Start-Sleep -Seconds 4\"\r\n@exit /b 0\r\n",
+                "#!/bin/sh\necho partial-out\n(sleep 4) &\nexit 0\n"
+        );
+        L10nAppProperties props = new L10nAppProperties();
+        props.setDockerBin(leakingBin.toString());
+        props.setSonarContainer("sonarqube");
+
+        DockerContainerBridge shortJoinBridge = new DockerContainerBridge(
+                props, Duration.ofSeconds(5), 1024, Duration.ofMillis(300));
+        long start1 = System.nanoTime();
+        assertThatThrownBy(() -> shortJoinBridge.exec("ok"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("output stream did not close");
+        long elapsedMs1 = (System.nanoTime() - start1) / 1_000_000L;
+        assertThat(elapsedMs1).isLessThan(2500L);
+
+        String big = "Z".repeat(128);
+        Path noisyLeakingBin = createStubBin(
+                tempDir,
+                "noisy-leaking-docker",
+                "@echo " + big + "\r\n@start /b powershell -NoProfile -Command \"Start-Sleep -Seconds 4\"\r\n@exit /b 0\r\n",
+                "#!/bin/sh\nprintf '%s\\n' '" + big + "'\n(sleep 4) &\nexit 0\n"
+        );
+        props.setDockerBin(noisyLeakingBin.toString());
+
+        DockerContainerBridge capAndJoinBridge = new DockerContainerBridge(
+                props, Duration.ofSeconds(5), 64, Duration.ofMillis(300));
+        long start2 = System.nanoTime();
+        assertThatThrownBy(() -> capAndJoinBridge.exec("cat large"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("exceeded maximum allowed bytes");
+        long elapsedMs2 = (System.nanoTime() - start2) / 1_000_000L;
+        assertThat(elapsedMs2).isLessThan(2500L);
     }
 }
