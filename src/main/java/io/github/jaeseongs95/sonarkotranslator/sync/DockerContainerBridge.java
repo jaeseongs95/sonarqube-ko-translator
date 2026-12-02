@@ -21,6 +21,7 @@ public class DockerContainerBridge implements ContainerBridge {
     static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
     static final Duration DEFAULT_READER_JOIN_TIMEOUT = Duration.ofSeconds(2);
     static final int DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+    static final String READER_THREAD_NAME = "docker-stdout-reader";
     private static final Pattern CONTAINER_NAME_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$");
 
     private final L10nAppProperties props;
@@ -118,28 +119,21 @@ public class DockerContainerBridge implements ContainerBridge {
         process.destroyForcibly();
     }
 
-    private static void closeQuietly(InputStream stream) {
-        try {
-            stream.close();
-        } catch (IOException ignored) {
-            // Best-effort stream cleanup
-        }
-    }
-
     private String runDocker(String failurePrefix, String... command) throws IOException, InterruptedException {
         Process p = new ProcessBuilder(command)
                 .redirectErrorStream(true)
                 .start();
         InputStream stdout = p.getInputStream();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicBoolean outputExceeded = new AtomicBoolean(false);
         AtomicReference<byte[]> outBytes = new AtomicReference<>(new byte[0]);
-        Thread reader = Thread.ofVirtual().start(() -> {
+        Thread reader = Thread.ofPlatform().daemon(true).name(READER_THREAD_NAME).start(() -> {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             byte[] buf = new byte[(int) Math.min(8192L, (long) maxOutputBytes + 1L)];
             long total = 0L;
             try (InputStream is = stdout) {
                 int n;
-                while ((n = is.read(buf)) != -1) {
+                while (!cancelled.get() && (n = is.read(buf)) != -1) {
                     total += n;
                     if (total > maxOutputBytes) {
                         outputExceeded.set(true);
@@ -157,17 +151,21 @@ public class DockerContainerBridge implements ContainerBridge {
         long joinTimeoutMs = Math.max(1L, readerJoinTimeout.toMillis());
         try {
             boolean finished = p.waitFor(commandTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            boolean readerTimedOut = false;
             if (!finished) {
+                cancelled.set(true);
                 destroyProcessTree(p);
-                closeQuietly(stdout);
-            }
-            reader.join(joinTimeoutMs);
-            boolean readerTimedOut = reader.isAlive();
-            if (readerTimedOut) {
-                destroyProcessTree(p);
-                closeQuietly(stdout);
                 reader.interrupt();
                 reader.join(500);
+            } else {
+                reader.join(joinTimeoutMs);
+                readerTimedOut = reader.isAlive();
+                if (readerTimedOut) {
+                    cancelled.set(true);
+                    destroyProcessTree(p);
+                    reader.interrupt();
+                    reader.join(500);
+                }
             }
             if (outputExceeded.get()) {
                 throw new IllegalStateException(
@@ -187,8 +185,8 @@ public class DockerContainerBridge implements ContainerBridge {
             }
             return out;
         } finally {
+            cancelled.set(true);
             destroyProcessTree(p);
-            closeQuietly(stdout);
             reader.interrupt();
         }
     }

@@ -8,6 +8,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -152,43 +155,234 @@ class DockerContainerBridgeTest {
                 .hasMessageContaining("timed out");
     }
 
+    private static long waitForPidFile(Path pidFile, long timeoutMs) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (System.nanoTime() < deadline) {
+            if (Files.exists(pidFile)) {
+                String txt = Files.readString(pidFile).trim();
+                if (!txt.isEmpty()) {
+                    return Long.parseLong(txt);
+                }
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("PID file not written within " + timeoutMs + "ms: " + pidFile);
+    }
+
+    private static void assertPidTerminated(Path pidFile) throws Exception {
+        long pid = waitForPidFile(pidFile, 1000);
+        ProcessHandle.of(pid).ifPresent(ph -> {
+            try {
+                ph.onExit().orTimeout(1, TimeUnit.SECONDS).join();
+            } catch (CompletionException ignored) {
+                // Handled by assertion below
+            }
+        });
+        assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false))
+                .as("Grandchild PID %s should be terminated", pid)
+                .isFalse();
+    }
+
+    private static void assertNoLiveReaderThreads() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500);
+        boolean alive = true;
+        while (System.nanoTime() < deadline) {
+            alive = Thread.getAllStackTraces().keySet().stream()
+                    .anyMatch(t -> DockerContainerBridge.READER_THREAD_NAME.equals(t.getName()) && t.isAlive());
+            if (!alive) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        assertThat(alive).as("No docker-stdout-reader threads should remain alive").isFalse();
+    }
+
+    private static void killAndWaitPidFile(Path pidFile) throws Exception {
+        if (!Files.exists(pidFile)) {
+            return;
+        }
+        String txt = Files.readString(pidFile).trim();
+        if (!txt.isEmpty()) {
+            long pid = Long.parseLong(txt);
+            ProcessHandle.of(pid).ifPresent(ph -> {
+                ph.destroyForcibly();
+                try {
+                    ph.onExit().orTimeout(2, TimeUnit.SECONDS).join();
+                } catch (CompletionException ignored) {
+                    // Best-effort cleanup
+                }
+            });
+        }
+    }
+
     @Test
     void failsAndCleansUpWhenGrandchildHoldsStdoutOpenAfterExit(@TempDir Path tempDir) throws Exception {
+        Path holdPs1 = tempDir.resolve("hold.ps1");
+        Files.writeString(holdPs1, "$PID | Set-Content -Path $args[0]\r\nStart-Sleep -Seconds 5\r\n");
+
+        Path pidA = tempDir.resolve("grandchild-a.pid");
         Path leakingBin = createStubBin(
                 tempDir,
                 "leaking-docker",
-                "@echo partial-out\r\n@start /b powershell -NoProfile -Command \"Start-Sleep -Seconds 4\"\r\n@exit /b 0\r\n",
-                "#!/bin/sh\necho partial-out\n(sleep 4) &\nexit 0\n"
+                "@start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pidA + "\"\r\n"
+                        + "@powershell -NoProfile -Command \"for($i=0;$i -lt 60 -and !(Test-Path '" + pidA
+                        + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
+                        + "@echo partial-out\r\n"
+                        + "@exit /b 0\r\n",
+                "#!/bin/sh\n(echo $$ > '" + pidA + "'; sleep 5) &\n"
+                        + "while [ ! -s '" + pidA + "' ]; do sleep 0.05; done\n"
+                        + "echo partial-out\nexit 0\n"
         );
         L10nAppProperties props = new L10nAppProperties();
         props.setDockerBin(leakingBin.toString());
         props.setSonarContainer("sonarqube");
 
-        DockerContainerBridge shortJoinBridge = new DockerContainerBridge(
-                props, Duration.ofSeconds(5), 1024, Duration.ofMillis(300));
-        long start1 = System.nanoTime();
-        assertThatThrownBy(() -> shortJoinBridge.exec("ok"))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("output stream did not close");
-        long elapsedMs1 = (System.nanoTime() - start1) / 1_000_000L;
-        assertThat(elapsedMs1).isLessThan(2500L);
+        try {
+            DockerContainerBridge shortJoinBridge = new DockerContainerBridge(
+                    props, Duration.ofSeconds(5), 1024, Duration.ofMillis(300));
+            long start1 = System.nanoTime();
+            assertThatThrownBy(() -> shortJoinBridge.exec("ok"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("output stream did not close");
+            long elapsedMs1 = (System.nanoTime() - start1) / 1_000_000L;
+            assertThat(elapsedMs1).isLessThan(2500L);
+            assertPidTerminated(pidA);
+            assertNoLiveReaderThreads();
 
-        String big = "Z".repeat(128);
-        Path noisyLeakingBin = createStubBin(
-                tempDir,
-                "noisy-leaking-docker",
-                "@echo " + big + "\r\n@start /b powershell -NoProfile -Command \"Start-Sleep -Seconds 4\"\r\n@exit /b 0\r\n",
-                "#!/bin/sh\nprintf '%s\\n' '" + big + "'\n(sleep 4) &\nexit 0\n"
-        );
-        props.setDockerBin(noisyLeakingBin.toString());
+            Path overflowPs1 = tempDir.resolve("overflow.ps1");
+            String big = "Z".repeat(128);
+            Files.writeString(
+                    overflowPs1,
+                    "$PID | Set-Content -Path $args[0]\r\n"
+                            + "for($i=0;$i -lt 40 -and !(Test-Path $args[1]);$i++){Start-Sleep -Milliseconds 50}\r\n"
+                            + "Start-Sleep -Milliseconds 100\r\n"
+                            + "Write-Output '" + big + "'\r\n"
+                            + "Start-Sleep -Seconds 5\r\n"
+            );
+            Path pidB = tempDir.resolve("grandchild-b.pid");
+            Path doneB = tempDir.resolve("child-b.done");
+            Path postExitOverflowBin = createStubBin(
+                    tempDir,
+                    "post-exit-overflow-docker",
+                    "@start /b powershell -NoProfile -File \"" + overflowPs1 + "\" \"" + pidB + "\" \"" + doneB + "\"\r\n"
+                            + "@powershell -NoProfile -Command \"for($i=0;$i -lt 60 -and !(Test-Path '" + pidB
+                            + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
+                            + "@echo ok\r\n"
+                            + "@echo done > \"" + doneB + "\"\r\n"
+                            + "@exit /b 0\r\n",
+                    "#!/bin/sh\n(echo $$ > '" + pidB + "'; while [ ! -f '" + doneB
+                            + "' ]; do sleep 0.05; done; sleep 0.1; printf '%s\\n' '" + big
+                            + "'; sleep 5) &\n"
+                            + "while [ ! -s '" + pidB + "' ]; do sleep 0.05; done\n"
+                            + "echo ok\ntouch '" + doneB + "'\nexit 0\n"
+            );
+            props.setDockerBin(postExitOverflowBin.toString());
 
-        DockerContainerBridge capAndJoinBridge = new DockerContainerBridge(
-                props, Duration.ofSeconds(5), 64, Duration.ofMillis(300));
-        long start2 = System.nanoTime();
-        assertThatThrownBy(() -> capAndJoinBridge.exec("cat large"))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("exceeded maximum allowed bytes");
-        long elapsedMs2 = (System.nanoTime() - start2) / 1_000_000L;
-        assertThat(elapsedMs2).isLessThan(2500L);
+            DockerContainerBridge capAfterExitBridge = new DockerContainerBridge(
+                    props, Duration.ofSeconds(5), 64, Duration.ofSeconds(3));
+            long start2 = System.nanoTime();
+            assertThatThrownBy(() -> capAfterExitBridge.exec("cat large"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("exceeded maximum allowed bytes");
+            long elapsedMs2 = (System.nanoTime() - start2) / 1_000_000L;
+            assertThat(elapsedMs2).isLessThan(3000L);
+            assertPidTerminated(pidB);
+            assertNoLiveReaderThreads();
+        } finally {
+            killAndWaitPidFile(pidA);
+            killAndWaitPidFile(tempDir.resolve("grandchild-b.pid"));
+        }
+    }
+
+    @Test
+    void doesNotBlockCallerWhenEscapedPipeHolderOutlivesChild(@TempDir Path tempDir) throws Exception {
+        Path holdPs1 = tempDir.resolve("escaped-hold.ps1");
+        Files.writeString(holdPs1, "$PID | Set-Content -Path $args[0]\r\nStart-Sleep -Seconds 5\r\n");
+
+        Path pid1 = tempDir.resolve("escaped-1.pid");
+        Path pid2 = tempDir.resolve("escaped-2.pid");
+        Path pid3 = tempDir.resolve("escaped-3.pid");
+
+        try {
+            Path escapedJoinBin = createStubBin(
+                    tempDir,
+                    "escaped-join-docker",
+                    "@cmd.exe /c start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid1 + "\"\r\n"
+                            + "@powershell -NoProfile -Command \"for($i=0;$i -lt 60 -and !(Test-Path '" + pid1
+                            + "');$i++){Start-Sleep -Milliseconds 50}\"\r\n"
+                            + "@echo hi\r\n"
+                            + "@exit /b 0\r\n",
+                    "#!/bin/sh\nsh -c '(echo $$ > \"" + pid1 + "\"; sleep 5) &'\n"
+                            + "while [ ! -s '" + pid1 + "' ]; do sleep 0.05; done\necho hi\nexit 0\n"
+            );
+            L10nAppProperties props = new L10nAppProperties();
+            props.setDockerBin(escapedJoinBin.toString());
+            props.setSonarContainer("sonarqube");
+
+            DockerContainerBridge shortJoinBridge = new DockerContainerBridge(
+                    props, Duration.ofSeconds(5), 1024, Duration.ofMillis(300));
+            long start1 = System.nanoTime();
+            assertThatThrownBy(() -> shortJoinBridge.exec("ok"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("output stream did not close");
+            long elapsed1 = (System.nanoTime() - start1) / 1_000_000L;
+            assertThat(elapsed1).isLessThan(2000L);
+
+            Path escapedTimeoutBin = createStubBin(
+                    tempDir,
+                    "escaped-timeout-docker",
+                    "@cmd.exe /c start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid2 + "\"\r\n"
+                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
+                    "#!/bin/sh\nsh -c '(echo $$ > \"" + pid2 + "\"; sleep 5) &'\nsleep 5\n"
+            );
+            props.setDockerBin(escapedTimeoutBin.toString());
+
+            DockerContainerBridge shortTimeoutBridge = new DockerContainerBridge(
+                    props, Duration.ofMillis(500), 1024, Duration.ofMillis(300));
+            long start2 = System.nanoTime();
+            assertThatThrownBy(() -> shortTimeoutBridge.exec("ok"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("timed out");
+            long elapsed2 = (System.nanoTime() - start2) / 1_000_000L;
+            assertThat(elapsed2).isLessThan(2000L);
+
+            Path escapedInterruptBin = createStubBin(
+                    tempDir,
+                    "escaped-interrupt-docker",
+                    "@cmd.exe /c start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid3 + "\"\r\n"
+                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 5\"\r\n",
+                    "#!/bin/sh\nsh -c '(echo $$ > \"" + pid3 + "\"; sleep 5) &'\nsleep 5\n"
+            );
+            props.setDockerBin(escapedInterruptBin.toString());
+
+            DockerContainerBridge longTimeoutBridge = new DockerContainerBridge(
+                    props, Duration.ofSeconds(10), 1024, Duration.ofMillis(300));
+            Thread caller = Thread.currentThread();
+            AtomicLong interruptAt = new AtomicLong();
+            Thread interrupter = Thread.ofPlatform().daemon(true).start(() -> {
+                try {
+                    waitForPidFile(pid3, 3000);
+                    interruptAt.set(System.nanoTime());
+                    caller.interrupt();
+                } catch (Exception ignored) {
+                    // Handled if exec exits unexpectedly
+                }
+            });
+            try {
+                assertThatThrownBy(() -> longTimeoutBridge.exec("ok"))
+                        .isInstanceOf(InterruptedException.class);
+                Thread.interrupted();
+                long elapsedAfterInterrupt = (System.nanoTime() - interruptAt.get()) / 1_000_000L;
+                assertThat(elapsedAfterInterrupt).isLessThan(1000L);
+            } finally {
+                Thread.interrupted();
+                interrupter.join(1000);
+            }
+        } finally {
+            killAndWaitPidFile(pid1);
+            killAndWaitPidFile(pid2);
+            killAndWaitPidFile(pid3);
+            assertNoLiveReaderThreads();
+        }
     }
 }
