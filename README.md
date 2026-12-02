@@ -9,6 +9,26 @@
 [![Java](https://img.shields.io/badge/Java-25-ED8B00?style=flat-square)](https://adoptium.net/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2.0-6DB33F?style=flat-square)](https://spring.io/projects/spring-boot)
 
+## 실행 화면
+
+### 이슈 목록 및 번역된 이슈 메시지
+
+![한국어 UI 필터와 번역된 이슈 메시지가 표시된 이슈 목록 화면](docs/images/issues-list-ko.png)
+
+### 코드 내 이슈 상세 ("이슈 위치는?")
+
+![소스 코드 내 한국어 이슈 배너와 우측 상세 사이드바 화면](docs/images/issue-location-ko.png)
+
+### 규칙 설명 ("왜 이슈인가요?")
+
+![코드 태그를 유지한 채 한국어로 번역된 규칙 설명 및 표 화면](docs/images/rule-why-ko.png)
+
+### 수정 방법 및 코드 주석 번역 ("어떻게 수정하나요?")
+
+![비준수·준수 코드 예시 내부 주석까지 한국어로 번역된 수정 안내 화면](docs/images/rule-how-to-fix-ko.png)
+
+## 동작 구조
+
 ```mermaid
 flowchart LR
     browser["브라우저 (locale=ko / Accept-Language: ko)"] --> proxy["리버스 프록시 (127.0.0.1:9000)"]
@@ -18,16 +38,6 @@ flowchart LR
     cache <--> pg["PostgreSQL (sonar_l10n_ko)"]
     seeds["사전 번역 시드 (seed/*.jsonl.gz)"] --> pg
 ```
-
-## 실행 화면
-
-| 이슈 목록 및 번역된 이슈 메시지 | 코드 내 이슈 상세 ("이슈 위치는?") |
-| :---: | :---: |
-| ![한국어 UI 필터와 번역된 이슈 메시지가 표시된 이슈 목록 화면](docs/images/issues-list-ko.png) | ![소스 코드 내 한국어 이슈 배너와 우측 상세 사이드바 화면](docs/images/issue-location-ko.png) |
-
-| 규칙 설명 ("왜 이슈인가요?") | 수정 방법 및 코드 주석 번역 ("어떻게 수정하나요?") |
-| :---: | :---: |
-| ![코드 태그를 유지한 채 한국어로 번역된 규칙 설명 및 표 화면](docs/images/rule-why-ko.png) | ![비준수·준수 코드 예시 내부 주석까지 한국어로 번역된 수정 안내 화면](docs/images/rule-how-to-fix-ko.png) |
 
 ## 주요 기능
 

@@ -9,6 +9,26 @@
 [![Java](https://img.shields.io/badge/Java-25-ED8B00?style=flat-square)](https://adoptium.net/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2.0-6DB33F?style=flat-square)](https://spring.io/projects/spring-boot)
 
+## Screenshots
+
+### Issues List & Translated Messages
+
+![Issues list with Korean UI filters and translated issue messages](docs/images/issues-list-ko.png)
+
+### Inline Issue Detail ("Where is the issue?")
+
+![Issue location view with inline Korean issue banner and sidebar](docs/images/issue-location-ko.png)
+
+### Rule Explanation ("Why is this an issue?")
+
+![Rule explanation in Korean with translated tables and preserved code tags](docs/images/rule-why-ko.png)
+
+### How to Fix & Translated Code Comments
+
+![How to fix guide with translated noncompliant and compliant code comments](docs/images/rule-how-to-fix-ko.png)
+
+## How It Works
+
 ```mermaid
 flowchart LR
     browser["Browser (locale=ko / Accept-Language: ko)"] --> proxy["Reverse Proxy (127.0.0.1:9000)"]
@@ -18,16 +38,6 @@ flowchart LR
     cache <--> pg["PostgreSQL (sonar_l10n_ko)"]
     seeds["Pre-translated Seeds (seed/*.jsonl.gz)"] --> pg
 ```
-
-## Screenshots
-
-| Issues List & Translated Messages | Inline Issue Detail |
-| :---: | :---: |
-| ![Issues list with Korean UI filters and translated issue messages](docs/images/issues-list-ko.png) | ![Issue location view with inline Korean issue banner and sidebar](docs/images/issue-location-ko.png) |
-
-| Rule Explanation ("Why is this an issue?") | How to Fix & Translated Code Comments |
-| :---: | :---: |
-| ![Rule explanation in Korean with translated tables and preserved code tags](docs/images/rule-why-ko.png) | ![How to fix guide with translated noncompliant and compliant code comments](docs/images/rule-how-to-fix-ko.png) |
 
 ## Features
 
