@@ -1,6 +1,6 @@
 # SonarQube Korean Translator
 
-[English](README.md) | **한국어**
+**한국어** | [English](README.en.md)
 
 > 외부 번역 API 호출이나 별도의 SonarQube 플러그인 JAR 설치 없이 UI·설정·코딩 규칙·코드 주석·이슈·보안 핫스팟·분석 경고를 한국어로 제공하는 SonarQube Community Build용 완전 오프라인 로컬라이징 팩 및 Spring Cloud Gateway WebMVC 리버스 프록시입니다.
 

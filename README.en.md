@@ -1,6 +1,6 @@
 # SonarQube Korean Translator
 
-**English** | [한국어](README.ko.md)
+**English** | [한국어](README.md)
 
 > Fully offline Korean localization pack and Spring Cloud Gateway WebMVC reverse proxy for SonarQube Community Build, translating the UI, settings, coding rules, code comments, issues, security hotspots, and analysis warnings without external APIs or a SonarQube plugin JAR.
 

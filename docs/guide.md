@@ -1,6 +1,6 @@
 # Documentation Index
 
-[한국어](guide.ko.md) · [README](../README.md)
+[한국어](guide.ko.md) · [README](../README.en.md)
 
 This documentation follows the Diátaxis framework so every page serves one purpose: learning step by step, solving an operational task, looking up an exact specification, or understanding architectural decisions.
 

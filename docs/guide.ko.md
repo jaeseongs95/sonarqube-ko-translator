@@ -1,6 +1,6 @@
 # 문서 목차
 
-[English](guide.md) · [README](../README.ko.md)
+[English](guide.md) · [README](../README.md)
 
 이 문서 모음은 Diátaxis 프레임워크를 따르며, 각 문서는 단계별 학습, 실무 과업 해결, 정확한 명세 조회, 설계 배경 이해 중 하나의 목적에만 집중합니다.
 
