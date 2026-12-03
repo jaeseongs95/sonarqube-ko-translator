@@ -77,6 +77,8 @@ class IssueTemplateCompilerTest {
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^([^abc$")).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^([^\\$")).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^((?:(?!\\Qabc\\E)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^((?:(?!\\\\Ea+).)++)$")).isFalse();
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex("^((?:(?!\\Q\\E\\\\E\\Q\\E).)++)$")).isTrue();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\Qabc\\E\\Qunclosed$")).isFalse();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^abc\\R$")).isTrue();
         assertThat(IssueTemplateCompiler.isLinearSafeRegex("^\\Q(.+?)\\E (\\d++)$")).isTrue();
@@ -142,6 +144,27 @@ class IssueTemplateCompilerTest {
         assertThat(mm.group(1)).isEqualTo("alpha");
         assertThat(mm.group(2)).isEqualTo("beta");
         assertThat(mm.group(3)).isEqualTo("gamma");
+
+        IssueTemplateSpec quotedEndEscape = compiler.compile("java:SE1", "Replace %s with \\E and %s\\E end.");
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex(quotedEndEscape.matchRegex())).isTrue();
+        Pattern qePattern = Pattern.compile(quotedEndEscape.matchRegex());
+        Matcher qem = qePattern.matcher("Replace alpha with \\E and beta\\E end.");
+        assertThat(qem.matches()).isTrue();
+        assertThat(qem.group(1)).isEqualTo("alpha");
+        assertThat(qem.group(2)).isEqualTo("beta");
+        long t0 = System.nanoTime();
+        assertThat(qePattern.matcher("Replace " + "X".repeat(1000) + " unmatched").matches()).isFalse();
+        assertThat((System.nanoTime() - t0) / 1_000_000L).isLessThan(50L);
+
+        IssueTemplateSpec warningEndEscape = compiler.compileWarning(
+                "__analysis_warning__",
+                "Header %s\\E\nTail %s\\E"
+        );
+        assertThat(IssueTemplateCompiler.isLinearSafeRegex(warningEndEscape.matchRegex())).isTrue();
+        Matcher wem = Pattern.compile(warningEndEscape.matchRegex()).matcher("Header alpha\\E\r\nTail beta\\E");
+        assertThat(wem.matches()).isTrue();
+        assertThat(wem.group(1)).isEqualTo("alpha");
+        assertThat(wem.group(2)).isEqualTo("beta");
     }
 
     @Test

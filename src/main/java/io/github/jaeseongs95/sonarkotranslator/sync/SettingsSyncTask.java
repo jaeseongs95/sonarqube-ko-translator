@@ -1,6 +1,6 @@
 package io.github.jaeseongs95.sonarkotranslator.sync;
 
-import java.nio.charset.StandardCharsets;
+import io.github.jaeseongs95.sonarkotranslator.seed.JsonFileSupport;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -46,7 +46,7 @@ public class SettingsSyncTask implements SyncTask {
             return;
         }
 
-        JsonNode arr = objectMapper.readTree(Files.readString(settingsJson, StandardCharsets.UTF_8));
+        JsonNode arr = JsonFileSupport.readJsonAny(objectMapper, settingsJson);
         Map<String, String> koApi = sonarApiClient.fetchKoMessages();
         List<UiSourceRow> rows = new ArrayList<>();
         Set<String> seen = new HashSet<>();

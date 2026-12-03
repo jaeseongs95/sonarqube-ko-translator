@@ -88,6 +88,8 @@ public class IssueTemplateCompiler {
                 i = next;
             } else if (regex.startsWith("\\R", i)) {
                 i += 2;
+            } else if (regex.startsWith("\\\\E", i)) {
+                i += 3;
             } else {
                 break;
             }

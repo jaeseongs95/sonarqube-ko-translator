@@ -82,19 +82,115 @@ class DockerContainerBridgeTest {
                 "\\/evil.example/share/docker.exe",
                 "/\\evil.example\\share\\docker.exe",
                 "\\\\?\\C:\\Program Files\\Docker\\docker.exe",
-                "\\\\.\\pipe\\docker_engine"
+                "\\\\.\\pipe\\docker_engine",
+                "C:",
+                "C:docker.exe",
+                "D:..\\docker.exe",
+                "/usr/bin/docker\n",
+                "/usr/bin/docker\0",
+                "C:\\CON",
+                "C:\\con.exe",
+                "C:\\PRN .txt",
+                "C:\\AUX:stream",
+                "C:\\NUL",
+                "C:\\COM1.exe",
+                "C:\\COM9",
+                "C:\\LPT1.bat",
+                "C:\\LPT9",
+                "C:\\CON\\docker.exe",
+                "/usr/bin/nul"
         }) {
             props.setDockerBin(badBin);
             assertThatThrownBy(bridge::resolveDockerBin)
                     .isInstanceOf(IllegalArgumentException.class);
         }
+        for (String allowedName : new String[]{"com10.exe", "null.exe", "console-docker.exe"}) {
+            Path allowedPath = tempDir.resolve("console").resolve(allowedName).toAbsolutePath().normalize();
+            props.setDockerBin(allowedPath.toString());
+            assertThat(bridge.resolveDockerBin()).isEqualTo(allowedPath.toString());
+        }
         assertThatThrownBy(() -> DockerContainerBridge.validateNormalizedBinPath(Path.of("relative/docker")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DockerContainerBridge.validateNormalizedBinPath(tempDir.resolve("CON").toAbsolutePath()))
                 .isInstanceOf(IllegalArgumentException.class);
         if (isWindows()) {
             assertThatThrownBy(() -> DockerContainerBridge.validateNormalizedBinPath(
                     Path.of("\\\\evil.example\\share\\docker.exe")))
                     .isInstanceOf(IllegalArgumentException.class);
         }
+    }
+
+    @Test
+    void validatesWorkDirAndNormalizesCopyDestination(@TempDir Path tempDir) throws Exception {
+        L10nAppProperties props = new L10nAppProperties();
+        DockerContainerBridge bridge = new DockerContainerBridge(props, Duration.ofSeconds(5));
+
+        for (String badWorkDir : new String[]{
+                null,
+                "",
+                "   ",
+                "/tmp/bad\nwork",
+                "\\\\evil.example\\share\\work",
+                "//evil.example/share/work",
+                "\\/evil.example/share/work",
+                "/\\evil.example\\share\\work",
+                "\\\\?\\C:\\work",
+                "\\\\.\\pipe\\work",
+                "C:",
+                "C:work",
+                tempDir.resolve("CON").toAbsolutePath().toString(),
+                tempDir.resolve("sub").resolve("lpt1.dir").toAbsolutePath().toString()
+        }) {
+            props.setWorkDir(badWorkDir);
+            assertThatThrownBy(() -> bridge.createWorkTempFile("pre-", ".tmp"))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        Path unnormalizedWorkDir = tempDir.resolve("nested").resolve("..").resolve("work");
+        props.setWorkDir(unnormalizedWorkDir.toString());
+        Path created = bridge.createWorkTempFile("sq-", ".tmp");
+        assertThat(created).exists();
+        assertThat(created.isAbsolute()).isTrue();
+        assertThat(created.toString()).doesNotContain("..");
+        assertThat(created.getParent()).isEqualTo(unnormalizedWorkDir.toAbsolutePath().normalize());
+
+        assertThatThrownBy(() -> DockerContainerBridge.validateDestinationPath(null))
+                .isInstanceOf(IllegalArgumentException.class);
+        for (String badDest : new String[]{
+                "\\\\evil.example\\share\\out.jar",
+                "//evil.example/share/out.jar",
+                "\\/evil.example/share/out.jar",
+                "/\\evil.example\\share\\out.jar",
+                "CON",
+                tempDir.resolve("aux.jar").toAbsolutePath().toString()
+        }) {
+            assertThatThrownBy(() -> bridge.copyFromContainer("/opt/app.jar", Path.of(badDest)))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        Path argsLog = tempDir.resolve("cp-args.txt");
+        Path stubBin = createStubBin(
+                tempDir,
+                "cp-args-docker",
+                "@echo %1>%~dp0cp-args.txt\r\n@echo %2>>%~dp0cp-args.txt\r\n@echo %3>>%~dp0cp-args.txt\r\n",
+                "#!/bin/sh\nprintf '%s\\n%s\\n%s\\n' \"$1\" \"$2\" \"$3\" > '" + argsLog + "'\n"
+        );
+        props.setDockerBin(stubBin.toString());
+        props.setSonarContainer("sonarqube");
+
+        Path unnormalizedDest = tempDir.resolve("sub").resolve("..").resolve("copied.jar");
+        bridge.copyFromContainer("/opt/app.jar", unnormalizedDest);
+        assertThat(Files.readAllLines(argsLog)).containsExactly(
+                "cp",
+                "sonarqube:/opt/app.jar",
+                unnormalizedDest.toAbsolutePath().normalize().toString()
+        );
+
+        Path leadingDashRel = Path.of("-evil.jar");
+        bridge.copyFromContainer("/opt/app.jar", leadingDashRel);
+        String passedDest = Files.readAllLines(argsLog).get(2);
+        assertThat(passedDest).isEqualTo(leadingDashRel.toAbsolutePath().normalize().toString());
+        assertThat(passedDest).doesNotStartWith("-");
     }
 
     @Test

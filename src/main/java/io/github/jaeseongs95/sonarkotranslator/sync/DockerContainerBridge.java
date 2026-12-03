@@ -23,6 +23,8 @@ public class DockerContainerBridge implements ContainerBridge {
     static final int DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
     static final String READER_THREAD_NAME = "docker-stdout-reader";
     private static final Pattern CONTAINER_NAME_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$");
+    private static final Pattern WINDOWS_RESERVED_DEVICE_NAME =
+            Pattern.compile("^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", Pattern.CASE_INSENSITIVE);
 
     private final L10nAppProperties props;
     private final Duration commandTimeout;
@@ -59,32 +61,107 @@ public class DockerContainerBridge implements ContainerBridge {
 
     @Override
     public Path createWorkTempFile(String prefix, String suffix) throws IOException {
-        Path workDir = Path.of(props.getWorkDir());
+        Path workDir = resolveWorkDir();
         Files.createDirectories(workDir);
-        return Files.createTempFile(workDir, prefix, suffix);
+        return Files.createTempFile(workDir, prefix, suffix).toAbsolutePath().normalize();
+    }
+
+    Path resolveWorkDir() {
+        String trimmed = validateRawHostPath(props.getWorkDir(), "work-dir");
+        return validateNormalizedHostPath(Path.of(trimmed).toAbsolutePath().normalize(), "work-dir");
+    }
+
+    static Path validateDestinationPath(Path dest) {
+        if (dest == null) {
+            throw new IllegalArgumentException("dest must not be null");
+        }
+        validateRawHostPath(dest.toString(), "dest");
+        return validateNormalizedHostPath(dest.toAbsolutePath().normalize(), "dest");
     }
 
     public String resolveDockerBin() {
-        String raw = props.getDockerBin();
-        if (raw == null || raw.isBlank()) {
-            throw new IllegalArgumentException("docker-bin must not be blank");
-        }
-        String trimmed = raw.trim();
-        if (hasUncOrDevicePrefix(trimmed)) {
-            throw new IllegalArgumentException("docker-bin must not be a UNC or device path: " + trimmed);
-        }
+        String trimmed = validateRawHostPath(props.getDockerBin(), "docker-bin");
         return validateNormalizedBinPath(Path.of(trimmed).normalize());
     }
 
     static String validateNormalizedBinPath(Path normalized) {
+        return validateNormalizedHostPath(normalized, "docker-bin").toString();
+    }
+
+    private static String validateRawHostPath(String raw, String label) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException(label + " must not be blank");
+        }
+        String trimmed = raw.trim();
+        if (hasControlChars(trimmed)) {
+            throw new IllegalArgumentException(label + " must not contain control characters");
+        }
+        if (hasUncOrDevicePrefix(trimmed)) {
+            throw new IllegalArgumentException(label + " must not be a UNC or device path: " + trimmed);
+        }
+        if (isDriveRelativeWindowsPath(trimmed)) {
+            throw new IllegalArgumentException(label + " must not be a drive-relative Windows path: " + trimmed);
+        }
+        if (hasReservedWindowsDeviceSegment(trimmed)) {
+            throw new IllegalArgumentException(label + " must not contain a Windows reserved device name: " + trimmed);
+        }
+        return trimmed;
+    }
+
+    private static Path validateNormalizedHostPath(Path normalized, String label) {
         if (!normalized.isAbsolute()) {
-            throw new IllegalArgumentException("docker-bin must be an absolute path: " + normalized);
+            throw new IllegalArgumentException(label + " must be an absolute path: " + normalized);
         }
         Path root = normalized.getRoot();
         if (root != null && root.toString().startsWith("\\\\")) {
-            throw new IllegalArgumentException("docker-bin must not be a UNC or device path: " + normalized);
+            throw new IllegalArgumentException(label + " must not be a UNC or device path: " + normalized);
         }
-        return normalized.toString();
+        if (hasReservedWindowsDeviceSegment(normalized.toString())) {
+            throw new IllegalArgumentException(label + " must not contain a Windows reserved device name: " + normalized);
+        }
+        return normalized;
+    }
+
+    private static boolean hasControlChars(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isISOControl(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isDriveRelativeWindowsPath(String path) {
+        return path.length() >= 2
+                && Character.isLetter(path.charAt(0))
+                && path.charAt(1) == ':'
+                && (path.length() == 2 || (path.charAt(2) != '\\' && path.charAt(2) != '/'));
+    }
+
+    private static boolean hasReservedWindowsDeviceSegment(String raw) {
+        for (String seg : raw.split("[\\\\/]")) {
+            if (isWindowsReservedDeviceName(seg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isWindowsReservedDeviceName(String segment) {
+        if (segment.isEmpty()) {
+            return false;
+        }
+        int end = segment.length();
+        int dot = segment.indexOf('.');
+        if (dot >= 0) {
+            end = dot;
+        }
+        int colon = segment.indexOf(':');
+        if (colon >= 0 && colon < end) {
+            end = colon;
+        }
+        String base = segment.substring(0, end).stripTrailing();
+        return WINDOWS_RESERVED_DEVICE_NAME.matcher(base).matches();
     }
 
     private static boolean hasUncOrDevicePrefix(String path) {
@@ -111,10 +188,8 @@ public class DockerContainerBridge implements ContainerBridge {
         if (containerPath == null || !containerPath.startsWith("/")) {
             throw new IllegalArgumentException("Container path must start with '/'");
         }
-        for (int i = 0; i < containerPath.length(); i++) {
-            if (Character.isISOControl(containerPath.charAt(i))) {
-                throw new IllegalArgumentException("Container path contains control characters");
-            }
+        if (hasControlChars(containerPath)) {
+            throw new IllegalArgumentException("Container path contains control characters");
         }
         for (String seg : containerPath.split("/")) {
             if ("..".equals(seg)) {
@@ -135,7 +210,8 @@ public class DockerContainerBridge implements ContainerBridge {
     @Override
     public void copyFromContainer(String containerPath, Path dest) throws IOException, InterruptedException {
         String safePath = validateContainerPath(containerPath);
-        runDocker("docker cp failed", resolveDockerBin(), "cp", resolveContainerName() + ":" + safePath, dest.toString());
+        Path safeDest = validateDestinationPath(dest);
+        runDocker("docker cp failed", resolveDockerBin(), "cp", resolveContainerName() + ":" + safePath, safeDest.toString());
     }
 
     private static void destroyProcessTree(Process process) {
