@@ -1,24 +1,24 @@
-# ADR-0002: Two-Tier Issue, Hotspot, and Warning Templates with Public Seed Exclusion
+# ADR-0002: 2계층 이슈·핫스팟·분석 경고 템플릿 및 공개 시드 격리
 
-[한국어](0002-two-tier-issue-and-warning-templates.ko.md) · [Documentation Index](../../guide.md) · [ADR Index](README.md)
+[문서 목차](../../guide.md) · [ADR 목록](README.md)
 
-- **Status**: Accepted
-- **Date**: 2026-11-30
+- **상태**: Accepted
+- **날짜**: 2026-11-30
 
-## Context
+## 배경
 
-Issue messages, security hotspot descriptions, flow steps, and Compute Engine analysis warnings contain dynamic identifiers (variable names, class paths, file counts) and rely on `messageFormattings` character indices to render inline `<code>` highlights. Exact-string caching alone misses newly scanned projects, while exporting observed `issue_msg_ko` rows into public seed archives risks exposing private project identifiers.
+이슈 메시지, 보안 핫스팟 설명, 플로우 단계, Compute Engine 분석 경고는 동적 식별자(변수명, 클래스 경로, 파일 개수 등)를 포함하며 인라인 `<code>` 하이라이트를 위해 `messageFormattings` 문자 위치 인덱스에 의존합니다. 정확 일치 캐시만으로는 새로운 저장소의 메시지를 번역할 수 없으며, 관측된 `issue_msg_ko` 데이터를 그대로 공개 시드에 내보내면 개별 프로젝트 식별자가 노출될 위험이 있습니다.
 
-## Considered Options
+## 검토한 대안
 
-1. **Exact-string lookup only (`issue_msg_ko`)** — Fast lookup, but fails on unseen variable names or new projects and cannot safely populate portable seeds.
-2. **Two-tier translation (`issue_msg_ko` exact + `issue_msg_template_ko` `$1..$N` regex templates) with Tier 3 fail-open and `export-seed` exclusion** — Extracts parameterized templates directly from analyzer and core JAR bytecode (`java.lang.classfile`), recalculates `messageFormattings` character offsets on translated strings, and excludes `issue_msg_ko` from `export-seed`.
+1. **정확 일치 조회(`issue_msg_ko`)만 사용** — 조회는 단순하지만 처음 스캔하는 프로젝트나 변수명이 다른 메시지에서 실패하며, 이식 가능한 공개 시드를 구성할 수 없습니다.
+2. **2계층 번역(`issue_msg_ko` 정확 일치 + `issue_msg_template_ko` `$1..$N` 정규식 템플릿), 3계층 Fail-open 통과 및 `export-seed` 제외** — JDK 25 `java.lang.classfile`로 분석기·코어 JAR 바이트코드에서 매개변수화된 템플릿을 추출하고, 번역 문자열 기준으로 `messageFormattings` 오프셋을 재계산하며, `export-seed` 대상에서 `issue_msg_ko`를 제외합니다.
 
-## Decision Outcome
+## 결정 결과
 
-Chosen option: **Option 2 (Two-tier translation with public seed exclusion)**, because parameterized `$1..$N` templates localize dynamic messages across unseen repositories cleanly while keeping public seed packs free of project-specific text.
+**대안 2(2계층 번역 및 공개 시드 격리)** 를 채택합니다. `$1..$N` 매개변수 템플릿으로 신규 저장소의 동적 메시지를 일관되게 한국어화하면서 공개 시드 팩에는 프로젝트 종속 문구가 포함되지 않도록 보장할 수 있습니다.
 
-## Consequences
+## 결과 및 영향
 
-- **Positive**: New projects receive localized issue messages, execution flows, hotspots, and CE/scanner warnings immediately from `issue_msg_template_ko.jsonl.gz` with aligned inline formatting highlights.
-- **Negative / Trade-offs**: Template authors must preserve `$1..$N` placeholder indices, and `sync --scope issue-templates` / `sync --scope warnings` must be invoked explicitly after major SonarQube upgrades.
+- **긍정적 영향**: 신규 프로젝트에서도 `issue_msg_template_ko.jsonl.gz`만으로 이슈 메시지, 실행 플로우, 핫스팟 및 CE/스캐너 경고를 인라인 코드 강조와 함께 즉시 한국어화합니다.
+- **부정적 영향 / 트레이드오프**: 템플릿 번역 시 `$1..$N` 자리표시자 번호를 유지해야 하며, SonarQube 메이저 업그레이드 후 `sync --scope issue-templates` 및 `sync --scope warnings` 실행이 필요합니다.

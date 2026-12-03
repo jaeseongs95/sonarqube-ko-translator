@@ -1,43 +1,43 @@
-# Configuration Reference
+# 설정 레퍼런스
 
-[한국어](configuration.ko.md) · [Documentation Index](../guide.md)
+[문서 목차](../guide.md)
 
-This document is the Single Source of Truth for environment variables and application properties defined in [`application.yml`](../../src/main/resources/application.yml), [`L10nAppProperties`](../../src/main/java/io/github/jaeseongs95/sonarkotranslator/config/L10nAppProperties.java), and [`.env.example`](../../.env.example).
+이 문서는 [`application.yml`](../../src/main/resources/application.yml), [`L10nAppProperties`](../../src/main/java/io/github/jaeseongs95/sonarkotranslator/config/L10nAppProperties.java), [`.env.example`](../../.env.example)에 정의된 모든 환경변수와 Spring Boot 속성의 단일 정본입니다.
 
-## Environment Variables
+## 환경변수 명세
 
-| Environment Variable | Spring Property | Type | Required | Default | Scope | Description |
+| 환경변수 | Spring 속성 | 자료형 | 필수 | 기본값 | 적용 범위 | 설명 |
 | --- | --- | --- | :---: | --- | --- | --- |
-| `PROXY_HOST` | `server.address` | string | No | `127.0.0.1` | Runtime | Network bind address for the reverse proxy |
-| `PROXY_PORT` | `server.port` | integer | No | `9000` | Runtime | TCP listen port for HTTP proxy and admin endpoints |
-| `SONAR_L10N_UPSTREAM_URL` | `sonar.l10n.upstream-url` | string (URI) | No | `http://127.0.0.1:9001` | Runtime | Base URL of the upstream SonarQube server |
-| `SPRING_DATASOURCE_URL` | `spring.datasource.url` | string (JDBC) | No | `jdbc:postgresql://127.0.0.1:5433/sonar_l10n_ko` | Runtime + CLI | JDBC URL of the localization PostgreSQL database |
-| `SPRING_DATASOURCE_USERNAME` | `spring.datasource.username` | string | No | `sonar` | Runtime + CLI | Database username for `sonar_l10n_ko` |
-| `SPRING_DATASOURCE_PASSWORD` | `spring.datasource.password` | string | Yes | *(empty)* | Runtime + CLI | Database password for `sonar_l10n_ko` |
-| `SPRING_SQL_INIT_MODE` | `spring.sql.init.mode` | string | No | `always` | Runtime + CLI | Controls automatic execution of `classpath:schema.sql` (`always` or `never`) |
-| `SONAR_L10N_RELOAD_INTERVAL_MS` | `sonar.l10n.reload-interval-ms` | long (ms) | No | `60000` | Runtime | Delay between scheduled `MAX(modi_dttm)` cache checks |
-| `SONAR_L10N_MAX_TRANSFORM_BYTES` | `sonar.l10n.max-transform-bytes` | long (bytes) | No | `33554432` | Runtime | Maximum upstream JSON body size buffered for transformation (larger payloads pass through untouched) |
-| `SONAR_L10N_API_URL` | `sonar.l10n.api-url` | string (URI) | No | `http://127.0.0.1:9001` | CLI `sync` | Base URL used by `sync` to fetch SonarQube version and API metadata |
-| `SONAR_L10N_SONAR_DB_URL` | `sonar.l10n.sonar-db-url` | string (JDBC) | No | `jdbc:postgresql://127.0.0.1:5433/sonarqube` | CLI `sync` | Read-only JDBC URL of the SonarQube core database |
-| `SONAR_L10N_SONAR_DB_USERNAME` | `sonar.l10n.sonar-db-username` | string | No | `${SPRING_DATASOURCE_USERNAME}` (`sonar`) | CLI `sync` | Read-only username for the SonarQube database |
-| `SONAR_L10N_SONAR_DB_PASSWORD` | `sonar.l10n.sonar-db-password` | string | No | `${SPRING_DATASOURCE_PASSWORD}` | CLI `sync` | Read-only password for the SonarQube database |
-| `SONAR_L10N_CONTAINER` | `sonar.l10n.sonar-container` | string | No | `sonarqube` | CLI `sync` | Docker container name (`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`) inspected for web JS bundles and analyzer JARs |
-| `SONAR_L10N_WORK_DIR` | `sonar.l10n.work-dir` | string (path) | No | `/opt/sonarqube-l10n/work` | CLI `sync` | Temporary staging directory for container file copies |
-| `SONAR_L10N_DOCKER_BIN` | `sonar.l10n.docker-bin` | string (path) | No | `/usr/bin/docker` | CLI `sync` | Absolute path to the Docker CLI executable (relative paths and bare names are rejected) |
+| `PROXY_HOST` | `server.address` | string | 아니오 | `127.0.0.1` | 런타임 | 리버스 프록시 바인딩 주소 |
+| `PROXY_PORT` | `server.port` | integer | 아니오 | `9000` | 런타임 | HTTP 프록시 및 관리 엔드포인트 수신 포트 |
+| `SONAR_L10N_UPSTREAM_URL` | `sonar.l10n.upstream-url` | string (URI) | 아니오 | `http://127.0.0.1:9001` | 런타임 | 업스트림 SonarQube 서버 기본 URL |
+| `SPRING_DATASOURCE_URL` | `spring.datasource.url` | string (JDBC) | 아니오 | `jdbc:postgresql://127.0.0.1:5433/sonar_l10n_ko` | 런타임 + CLI | 로컬라이징 PostgreSQL DB JDBC URL |
+| `SPRING_DATASOURCE_USERNAME` | `spring.datasource.username` | string | 아니오 | `sonar` | 런타임 + CLI | `sonar_l10n_ko` 데이터베이스 사용자명 |
+| `SPRING_DATASOURCE_PASSWORD` | `spring.datasource.password` | string | 예 | *(빈 문자열)* | 런타임 + CLI | `sonar_l10n_ko` 데이터베이스 비밀번호 |
+| `SPRING_SQL_INIT_MODE` | `spring.sql.init.mode` | string | 아니오 | `always` | 런타임 + CLI | 기동 시 `classpath:schema.sql` 자동 실행 여부 (`always` 또는 `never`) |
+| `SONAR_L10N_RELOAD_INTERVAL_MS` | `sonar.l10n.reload-interval-ms` | long (ms) | 아니오 | `60000` | 런타임 | 주기적 `MAX(modi_dttm)` 캐시 변경 감지 간격 |
+| `SONAR_L10N_MAX_TRANSFORM_BYTES` | `sonar.l10n.max-transform-bytes` | long (bytes) | 아니오 | `33554432` | 런타임 | 응답 변환을 위해 버퍼링하는 최대 JSON 본문 크기(초과 시 원문 스트림 통과) |
+| `SONAR_L10N_API_URL` | `sonar.l10n.api-url` | string (URI) | 아니오 | `http://127.0.0.1:9001` | CLI `sync` | `sync` 시 SonarQube 버전·메타데이터 조회용 API URL |
+| `SONAR_L10N_SONAR_DB_URL` | `sonar.l10n.sonar-db-url` | string (JDBC) | 아니오 | `jdbc:postgresql://127.0.0.1:5433/sonarqube` | CLI `sync` | SonarQube 코어 DB 읽기 전용 JDBC URL |
+| `SONAR_L10N_SONAR_DB_USERNAME` | `sonar.l10n.sonar-db-username` | string | 아니오 | `${SPRING_DATASOURCE_USERNAME}` (`sonar`) | CLI `sync` | SonarQube DB 읽기 전용 사용자명 |
+| `SONAR_L10N_SONAR_DB_PASSWORD` | `sonar.l10n.sonar-db-password` | string | 아니오 | `${SPRING_DATASOURCE_PASSWORD}` | CLI `sync` | SonarQube DB 읽기 전용 비밀번호 |
+| `SONAR_L10N_CONTAINER` | `sonar.l10n.sonar-container` | string | 아니오 | `sonarqube` | CLI `sync` | 웹 JS 번들·분석기 JAR 추출 대상 컨테이너 이름(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`) |
+| `SONAR_L10N_WORK_DIR` | `sonar.l10n.work-dir` | string (path) | 아니오 | `/opt/sonarqube-l10n/work` | CLI `sync` | 컨테이너 파일 임시 추출 작업 디렉터리(경로 안전성 검증 및 정규화 적용) |
+| `SONAR_L10N_DOCKER_BIN` | `sonar.l10n.docker-bin` | string (path) | 아니오 | `/usr/bin/docker` | CLI `sync` | Docker CLI 실행 파일의 절대 경로(상대 경로·단순 명령 이름 및 안전하지 않은 호스트 경로 거부) |
 
-## Fixed Application Defaults
+## `application.yml` 기본 설정
 
-These properties are configured in [`application.yml`](../../src/main/resources/application.yml) and can be overridden using standard Spring Boot `--property=value` flags or `SPRING_*` environment variables if needed:
+아래 속성은 [`application.yml`](../../src/main/resources/application.yml)에 정의된 고정 기본값이며, 필요 시 표준 Spring Boot `--property=value` 인자나 `SPRING_*` 환경변수로 재정의할 수 있습니다.
 
-| Property | Value | Purpose |
+| 속성 | 기본값 | 용도 |
 | --- | --- | --- |
-| `spring.application.name` | `sonarqube-ko-translator` | Spring application identifier |
-| `server.forward-headers-strategy` | `framework` | Enables framework-level forwarded header handling for reverse proxies |
-| `spring.threads.virtual.enabled` | `true` | Enables Java 25 virtual threads for gateway and MVC handling |
-| `spring.datasource.driver-class-name` | `org.postgresql.Driver` | PostgreSQL JDBC driver for runtime deployments |
-| `spring.sql.init.schema-locations` | `classpath:schema.sql` | Portable ANSI SQL DDL applied when `SPRING_SQL_INIT_MODE=always` |
-| `spring.servlet.multipart.max-file-size` | `256MB` | Matches large scanner report uploads forwarded to `/api/ce/submit` |
-| `spring.servlet.multipart.max-request-size` | `256MB` | Total multipart request limit for proxied report submissions |
-| `spring.task.scheduling.pool.size` | `2` | Thread pool size for background cache refresh scheduling |
-| `management.endpoints.web.exposure.include` | `health,info` | Exposes only `/actuator/health` and `/actuator/info` |
-| `management.endpoint.health.show-details` | `never` | Prevents internal health check details from appearing in responses |
+| `spring.application.name` | `sonarqube-ko-translator` | Spring 애플리케이션 이름 |
+| `server.forward-headers-strategy` | `framework` | 리버스 프록시 전달 헤더 프레임워크 처리 활성화 |
+| `spring.threads.virtual.enabled` | `true` | 게이트웨이 및 MVC 요청 처리를 위한 Java 25 가상 스레드 활성화 |
+| `spring.datasource.driver-class-name` | `org.postgresql.Driver` | 런타임용 PostgreSQL JDBC 드라이버 |
+| `spring.sql.init.schema-locations` | `classpath:schema.sql` | `SPRING_SQL_INIT_MODE=always` 시 적용되는 ANSI SQL 스키마 경로 |
+| `spring.servlet.multipart.max-file-size` | `256MB` | 대용량 스캐너 분석 리포트(`/api/ce/submit`) 프록시 전달 허용 |
+| `spring.servlet.multipart.max-request-size` | `256MB` | 멀티파트 요청 전체 크기 제한 |
+| `spring.task.scheduling.pool.size` | `2` | 주기적 캐시 갱신 스케줄러 스레드 풀 크기 |
+| `management.endpoints.web.exposure.include` | `health,info` | `/actuator/health` 및 `/actuator/info`만 노출 |
+| `management.endpoint.health.show-details` | `never` | 헬스 응답에 내부 상세 정보 미노출 |

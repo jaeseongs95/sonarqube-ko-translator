@@ -1,26 +1,26 @@
-# ADR-0001: Plugin-Free Reverse-Proxy Localization
+# ADR-0001: 플러그인 비의존 리버스 프록시 로컬라이제이션
 
-[한국어](0001-plugin-free-reverse-proxy.ko.md) · [Documentation Index](../../guide.md) · [ADR Index](README.md)
+[문서 목차](../../guide.md) · [ADR 목록](README.md)
 
-- **Status**: Accepted
-- **Date**: 2026-11-30
+- **상태**: Accepted
+- **날짜**: 2026-11-30
 
-## Context
+## 배경
 
-In `v1.x`, Korean UI and settings localization relied on patching an external `sonar-l10n-ko-plugin` JAR inside SonarQube's `extensions/plugins/` directory and deploying it via a custom `build-jar` command. That approach coupled deployments to SonarQube's plugin loader, required maintaining third-party JAR builds alongside MIT-licensed proxy code, and forced container restarts whenever UI translations changed.
+`v1.x`에서는 웹 UI와 설정 항목을 한국어화하기 위해 SonarQube의 `extensions/plugins/` 디렉터리에 별도 확장된 `sonar-l10n-ko-plugin` JAR을 빌드해 배치해야 했습니다. 이 방식은 배포가 SonarQube 플러그인 로더에 결합되고, MIT 라이선스 프록시와 별도의 플러그인 JAR 산출물을 유지해야 하며, UI 번역이 바뀔 때마다 SonarQube 컨테이너를 재시작해야 하는 제약을 만들었습니다.
 
-Inspection of SonarQube Community Build `26.11.0` confirmed that `/api/l10n/index` is the single locale-aware server endpoint consumed by the web UI bundle loader, which prefers server `messages` when `effectiveLocale` equals `"ko"`.
+SonarQube Community Build `26.11.0` 분석 결과, 웹 UI 번들 로더가 참조하는 서버 측 로케일 엔드포인트는 `/api/l10n/index` 하나이며 `effectiveLocale`이 `"ko"`일 때 응답의 `messages` 맵을 UI 번들에 우선 적용함을 확인했습니다.
 
-## Considered Options
+## 검토한 대안
 
-1. **Continue patching and shipping an extended SonarQube plugin JAR** — Works inside SonarQube's `DefaultI18n`, but couples releases to plugin APIs, third-party JAR artifacts, and container restarts.
-2. **Intercept `/api/l10n/index?locale=ko*` in the reverse proxy** — Serves original `UI_CORE`, `UI_FRONTEND`, and `SETTING` translations directly from PostgreSQL and `CacheSnapshot`, strips `ts` to avoid stale `304 Not Modified` responses after cache reloads, and leaves `?locale=en` untouched.
+1. **확장된 SonarQube 플러그인 JAR 빌드·배포 유지** — SonarQube `DefaultI18n` 내부에서 동작하지만 플러그인 API, 서드파티 JAR 아티팩트 및 컨테이너 재시작에 결합됩니다.
+2. **리버스 프록시에서 `/api/l10n/index?locale=ko*` 직접 가로채기 및 변환** — PostgreSQL과 `CacheSnapshot`에 적재된 자체 번역(`UI_CORE`, `UI_FRONTEND`, `SETTING`)을 프록시에서 직접 병합해 반환하고, 캐시 갱신 뒤 오래된 `304 Not Modified` 응답을 막기 위해 `ts` 파라미터와 조건부 요청 헤더를 제거하며, `?locale=en` 요청은 그대로 통과시킵니다.
 
-## Decision Outcome
+## 결정 결과
 
-Chosen option: **Option 2 (Reverse-proxy `/api/l10n/index` interception)**, because it eliminates plugin JAR distribution completely, enables live UI translation reloads via `POST /_l10n/reload` without restarting SonarQube, and isolates `?locale=en` requests cleanly.
+**대안 2(리버스 프록시에서 `/api/l10n/index` 직접 변환)** 를 채택합니다. 플러그인 JAR 배포를 완전히 제거할 수 있고, SonarQube 재시작 없이 `POST /_l10n/reload`로 UI 번역을 실시간 갱신할 수 있으며, `?locale=en` 요청을 깔끔하게 격리할 수 있습니다.
 
-## Consequences
+## 결과 및 영향
 
-- **Positive**: Zero custom SonarQube plugins required; original MIT-licensed UI and settings translations update dynamically without restarting SonarQube.
-- **Negative / Trade-offs**: Removed `build-jar`, `PluginJarBuilderService`, and `SONAR_L10N_*_JAR` configuration keys; `v1.x` operators must delete legacy `sonar-l10n-ko-plugin-*.jar` files during upgrade.
+- **긍정적 영향**: 별도 SonarQube 플러그인 없이 동작하며 MIT 라이선스 자체 UI·설정 번역을 무중단으로 갱신할 수 있습니다.
+- **부정적 영향 / 트레이드오프**: `build-jar` 명령, 플러그인 JAR 빌더, `SONAR_L10N_*_JAR` 설정 키를 제거했으며, `v1.x` 운영자는 업그레이드 시 기존 `sonar-l10n-ko-plugin-*.jar` 파일을 삭제해야 합니다.
