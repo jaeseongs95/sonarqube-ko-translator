@@ -6,7 +6,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -21,10 +24,19 @@ public class DockerContainerBridge implements ContainerBridge {
     static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
     static final Duration DEFAULT_READER_JOIN_TIMEOUT = Duration.ofSeconds(2);
     static final int DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+    static final int MAX_STDERR_BYTES = 64 * 1024;
     static final String READER_THREAD_NAME = "docker-stdout-reader";
+    static final String CP_STDERR_THREAD_NAME = "docker-cp-stderr";
     private static final Pattern CONTAINER_NAME_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$");
-    private static final Pattern WINDOWS_RESERVED_DEVICE_NAME =
-            Pattern.compile("^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern WINDOWS_RESERVED_DEVICE_NAME = Pattern.compile(
+            "^(?:CON|PRN|AUX|NUL|COM[1-9\\u00B9\\u00B2\\u00B3]|LPT[1-9\\u00B9\\u00B2\\u00B3])$",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    @FunctionalInterface
+    private interface StdoutConsumer {
+        void consume(InputStream stdout, AtomicBoolean cancelled, Runnable abortProcess) throws IOException;
+    }
 
     private final L10nAppProperties props;
     private final Duration commandTimeout;
@@ -61,14 +73,36 @@ public class DockerContainerBridge implements ContainerBridge {
 
     @Override
     public Path createWorkTempFile(String prefix, String suffix) throws IOException {
-        Path workDir = resolveWorkDir();
-        Files.createDirectories(workDir);
-        return Files.createTempFile(workDir, prefix, suffix).toAbsolutePath().normalize();
+        Path workDirReal = prepareVerifiedWorkDir();
+        return Files.createTempFile(workDirReal, prefix, suffix).toAbsolutePath().normalize();
     }
 
     Path resolveWorkDir() {
         String trimmed = validateRawHostPath(props.getWorkDir(), "work-dir");
         return validateNormalizedHostPath(Path.of(trimmed).toAbsolutePath().normalize(), "work-dir");
+    }
+
+    Path prepareVerifiedWorkDir() throws IOException {
+        Path workDir = resolveWorkDir();
+        rejectExistingNonDirectoryAncestors(workDir);
+        Files.createDirectories(workDir);
+        return workDir.toRealPath(LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static void rejectExistingNonDirectoryAncestors(Path targetDir) throws IOException {
+        Path cursor = targetDir.getRoot();
+        for (Path segment : targetDir) {
+            cursor = cursor.resolve(segment);
+            BasicFileAttributes attrs;
+            try {
+                attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            } catch (NoSuchFileException ignored) {
+                break;
+            }
+            if (!attrs.isDirectory() || attrs.isSymbolicLink() || attrs.isOther()) {
+                throw new IOException("work-dir ancestor must not be a link or non-directory: " + cursor);
+            }
+        }
     }
 
     static Path validateDestinationPath(Path dest) {
@@ -77,6 +111,41 @@ public class DockerContainerBridge implements ContainerBridge {
         }
         validateRawHostPath(dest.toString(), "dest");
         return validateNormalizedHostPath(dest.toAbsolutePath().normalize(), "dest");
+    }
+
+    static void verifyDestinationBeforeWrite(Path safeDest, Path workDirReal) throws IOException {
+        Path parent = safeDest.getParent();
+        if (parent == null || !Files.exists(parent, LinkOption.NOFOLLOW_LINKS)
+                || !parent.toRealPath(LinkOption.NOFOLLOW_LINKS).equals(workDirReal)) {
+            throw new IllegalArgumentException("dest must reside directly inside work-dir: " + safeDest);
+        }
+        BasicFileAttributes existing;
+        try {
+            existing = Files.readAttributes(safeDest, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException ignored) {
+            return;
+        }
+        if (!existing.isRegularFile() || existing.isSymbolicLink() || existing.isOther()) {
+            Files.deleteIfExists(safeDest);
+            throw new IOException("Refusing non-regular destination path: " + safeDest);
+        }
+    }
+
+    static void verifyCopiedRegularFile(Path safeDest, Path workDirReal, long maxBytes) throws IOException {
+        BasicFileAttributes attrs = Files.readAttributes(safeDest, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) {
+            Files.deleteIfExists(safeDest);
+            throw new IOException("Copied destination is not a regular file: " + safeDest);
+        }
+        Path parent = safeDest.getParent();
+        if (parent == null || !parent.toRealPath(LinkOption.NOFOLLOW_LINKS).equals(workDirReal)) {
+            Files.deleteIfExists(safeDest);
+            throw new IOException("Copied destination escaped work-dir: " + safeDest);
+        }
+        if (attrs.size() > maxBytes) {
+            Files.deleteIfExists(safeDest);
+            throw new IOException("Container file exceeds maximum allowed bytes: " + maxBytes);
+        }
     }
 
     public String resolveDockerBin() {
@@ -204,14 +273,63 @@ public class DockerContainerBridge implements ContainerBridge {
         if (shellCmd == null || shellCmd.isBlank()) {
             throw new IllegalArgumentException("shellCmd must not be blank");
         }
-        return runDocker("docker exec failed", resolveDockerBin(), "exec", resolveContainerName(), "sh", "-c", shellCmd);
+        AtomicReference<byte[]> outBytes = new AtomicReference<>(new byte[0]);
+        runDockerProcess(
+                "docker exec failed",
+                true,
+                (stdout, cancelled, abortProcess) -> {
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[(int) Math.min(8192L, (long) maxOutputBytes + 1L)];
+                    long total = 0L;
+                    try {
+                        int n;
+                        while (!cancelled.get() && (n = stdout.read(buf)) != -1) {
+                            total += n;
+                            if (total > maxOutputBytes) {
+                                abortProcess.run();
+                                throw new IllegalStateException(
+                                        "docker exec failed: output exceeded maximum allowed bytes ("
+                                                + maxOutputBytes + ")");
+                            }
+                            baos.write(buf, 0, n);
+                        }
+                    } finally {
+                        outBytes.set(baos.toByteArray());
+                    }
+                },
+                outBytes,
+                resolveDockerBin(), "exec", resolveContainerName(), "sh", "-c", shellCmd
+        );
+        return new String(outBytes.get(), StandardCharsets.UTF_8);
     }
 
     @Override
-    public void copyFromContainer(String containerPath, Path dest) throws IOException, InterruptedException {
+    public void copyFromContainer(String containerPath, Path dest, long maxBytes) throws IOException, InterruptedException {
+        if (maxBytes < 0) {
+            throw new IllegalArgumentException("maxBytes must be non-negative: " + maxBytes);
+        }
         String safePath = validateContainerPath(containerPath);
         Path safeDest = validateDestinationPath(dest);
-        runDocker("docker cp failed", resolveDockerBin(), "cp", resolveContainerName() + ":" + safePath, safeDest.toString());
+        Path workDirReal = prepareVerifiedWorkDir();
+        verifyDestinationBeforeWrite(safeDest, workDirReal);
+
+        boolean succeeded = false;
+        try {
+            runDockerProcess(
+                    "docker cp failed",
+                    false,
+                    (stdout, _cancelled, abortProcess) ->
+                            TarSingleFileExtractor.extractSingleRegularFile(stdout, safeDest, maxBytes, abortProcess),
+                    null,
+                    resolveDockerBin(), "cp", resolveContainerName() + ":" + safePath, "-"
+            );
+            verifyCopiedRegularFile(safeDest, workDirReal, maxBytes);
+            succeeded = true;
+        } finally {
+            if (!succeeded) {
+                Files.deleteIfExists(safeDest);
+            }
+        }
     }
 
     private static void destroyProcessTree(Process process) {
@@ -219,75 +337,159 @@ public class DockerContainerBridge implements ContainerBridge {
         process.destroyForcibly();
     }
 
-    private String runDocker(String failurePrefix, String... command) throws IOException, InterruptedException {
+    private void runDockerProcess(
+            String failurePrefix,
+            boolean mergeStderrIntoStdout,
+            StdoutConsumer stdoutConsumer,
+            AtomicReference<byte[]> mergedErrorSource,
+            String... command
+    ) throws IOException, InterruptedException {
         Process p = new ProcessBuilder(command)
-                .redirectErrorStream(true)
+                .redirectErrorStream(mergeStderrIntoStdout)
                 .start();
         InputStream stdout = p.getInputStream();
         AtomicBoolean cancelled = new AtomicBoolean(false);
-        AtomicBoolean outputExceeded = new AtomicBoolean(false);
-        AtomicReference<byte[]> outBytes = new AtomicReference<>(new byte[0]);
+        AtomicBoolean abortedByConsumer = new AtomicBoolean(false);
+        AtomicReference<Exception> consumerError = new AtomicReference<>();
+        AtomicReference<byte[]> errBytes = new AtomicReference<>(new byte[0]);
+
+        Thread stderrReader = mergeStderrIntoStdout ? null
+                : Thread.ofPlatform().daemon(true).name(CP_STDERR_THREAD_NAME).start(() ->
+                readBoundedStderr(p.getErrorStream(), cancelled, errBytes));
+
         Thread reader = Thread.ofPlatform().daemon(true).name(READER_THREAD_NAME).start(() -> {
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[(int) Math.min(8192L, (long) maxOutputBytes + 1L)];
-            long total = 0L;
             try (InputStream is = stdout) {
-                int n;
-                while (!cancelled.get() && (n = is.read(buf)) != -1) {
-                    total += n;
-                    if (total > maxOutputBytes) {
-                        outputExceeded.set(true);
-                        destroyProcessTree(p);
-                        break;
-                    }
-                    baos.write(buf, 0, n);
+                stdoutConsumer.consume(is, cancelled, () -> {
+                    abortedByConsumer.set(true);
+                    destroyProcessTree(p);
+                });
+            } catch (IOException | RuntimeException ex) {
+                if (!cancelled.get()) {
+                    consumerError.compareAndSet(null, ex);
                 }
-            } catch (IOException ignored) {
-                // Stream closed when process terminates or is forcibly stopped
-            } finally {
-                outBytes.set(baos.toByteArray());
             }
         });
+
         long joinTimeoutMs = Math.max(1L, readerJoinTimeout.toMillis());
         try {
             boolean finished = p.waitFor(commandTimeout.toMillis(), TimeUnit.MILLISECONDS);
-            boolean readerTimedOut = false;
-            if (!finished) {
-                cancelled.set(true);
-                destroyProcessTree(p);
-                reader.interrupt();
-                reader.join(500);
-            } else {
-                reader.join(joinTimeoutMs);
-                readerTimedOut = reader.isAlive();
-                if (readerTimedOut) {
-                    cancelled.set(true);
-                    destroyProcessTree(p);
-                    reader.interrupt();
-                    reader.join(500);
-                }
-            }
-            if (outputExceeded.get()) {
-                throw new IllegalStateException(
-                        failurePrefix + ": output exceeded maximum allowed bytes (" + maxOutputBytes + ")");
-            }
-            if (!finished) {
-                throw new IllegalStateException(
-                        failurePrefix + ": timed out after " + commandTimeout.toSeconds() + "s");
-            }
-            if (readerTimedOut) {
-                throw new IllegalStateException(
-                        failurePrefix + ": output stream did not close within " + joinTimeoutMs + "ms");
-            }
-            String out = new String(outBytes.get(), StandardCharsets.UTF_8);
-            if (p.exitValue() != 0) {
-                throw new IllegalStateException(failurePrefix + ": " + out);
-            }
-            return out;
+            boolean readerTimedOut = awaitOutputThreads(p, finished, joinTimeoutMs, cancelled, reader, stderrReader);
+            byte[] errRaw = mergedErrorSource != null ? mergedErrorSource.get() : errBytes.get();
+            verifyProcessOutcome(
+                    failurePrefix,
+                    p,
+                    finished,
+                    readerTimedOut,
+                    abortedByConsumer.get(),
+                    consumerError.get(),
+                    errRaw
+            );
         } finally {
             cancelled.set(true);
             destroyProcessTree(p);
-            reader.interrupt();
+            interruptReaders(reader, stderrReader);
         }
+    }
+
+    private static boolean awaitOutputThreads(
+            Process p,
+            boolean finished,
+            long joinTimeoutMs,
+            AtomicBoolean cancelled,
+            Thread reader,
+            Thread stderrReader
+    ) throws InterruptedException {
+        if (!finished) {
+            cancelled.set(true);
+            destroyProcessTree(p);
+            joinQuietly(reader, stderrReader, 500L);
+            return false;
+        }
+        reader.join(joinTimeoutMs);
+        if (stderrReader != null) {
+            stderrReader.join(joinTimeoutMs);
+        }
+        boolean timedOut = reader.isAlive() || (stderrReader != null && stderrReader.isAlive());
+        if (timedOut) {
+            cancelled.set(true);
+            destroyProcessTree(p);
+            joinQuietly(reader, stderrReader, 500L);
+        }
+        return timedOut;
+    }
+
+    private void verifyProcessOutcome(
+            String failurePrefix,
+            Process p,
+            boolean finished,
+            boolean readerTimedOut,
+            boolean abortedByConsumer,
+            Exception recorded,
+            byte[] errRaw
+    ) throws IOException {
+        if (abortedByConsumer && recorded != null) {
+            throw asIoOrRuntime(recorded);
+        }
+        if (!finished) {
+            throw new IllegalStateException(
+                    failurePrefix + ": timed out after " + commandTimeout.toSeconds() + "s");
+        }
+        if (readerTimedOut) {
+            long joinTimeoutMs = Math.max(1L, readerJoinTimeout.toMillis());
+            throw new IllegalStateException(
+                    failurePrefix + ": output stream did not close within " + joinTimeoutMs + "ms");
+        }
+        if (p.exitValue() != 0) {
+            throw new IllegalStateException(failurePrefix + ": " + new String(errRaw, StandardCharsets.UTF_8));
+        }
+        if (recorded != null) {
+            throw asIoOrRuntime(recorded);
+        }
+    }
+
+    private static void interruptReaders(Thread reader, Thread stderrReader) {
+        reader.interrupt();
+        if (stderrReader != null) {
+            stderrReader.interrupt();
+        }
+    }
+
+    private static void readBoundedStderr(
+            InputStream stderr,
+            AtomicBoolean cancelled,
+            AtomicReference<byte[]> errBytes
+    ) {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int total = 0;
+        try (InputStream es = stderr) {
+            int n;
+            while (!cancelled.get() && (n = es.read(buf)) != -1) {
+                int keep = Math.min(n, MAX_STDERR_BYTES - total);
+                if (keep > 0) {
+                    baos.write(buf, 0, keep);
+                    total += keep;
+                }
+            }
+        } catch (IOException ignored) {
+            // Stream closed on termination
+        } finally {
+            errBytes.set(baos.toByteArray());
+        }
+    }
+
+    private static void joinQuietly(Thread reader, Thread stderrReader, long waitMs) throws InterruptedException {
+        interruptReaders(reader, stderrReader);
+        reader.join(waitMs);
+        if (stderrReader != null) {
+            stderrReader.join(waitMs);
+        }
+    }
+
+    private static IOException asIoOrRuntime(Exception ex) {
+        if (ex instanceof RuntimeException rtEx) {
+            throw rtEx;
+        }
+        return ex instanceof IOException ioEx ? ioEx : new IOException(ex);
     }
 }

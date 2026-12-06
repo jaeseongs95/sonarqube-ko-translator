@@ -5,12 +5,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.jaeseongs95.sonarkotranslator.config.L10nAppProperties;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -95,14 +100,41 @@ class DockerContainerBridgeTest {
                 "C:\\NUL",
                 "C:\\COM1.exe",
                 "C:\\COM9",
+                "C:\\COM\u00B9",
+                "C:\\com\u00B2.exe",
+                "C:\\COM\u00B3 .cmd",
                 "C:\\LPT1.bat",
                 "C:\\LPT9",
+                "C:\\LPT\u00B9",
+                "C:\\lpt\u00B2.bat",
+                "C:\\LPT\u00B3 .exe",
                 "C:\\CON\\docker.exe",
-                "/usr/bin/nul"
+                "/usr/bin/nul",
+                "/usr/bin/com\u00B2",
+                "/usr/bin/lpt\u00B3.sh"
         }) {
             props.setDockerBin(badBin);
             assertThatThrownBy(bridge::resolveDockerBin)
                     .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        // ADS colon-stripping branch & superscript device names must fail specifically on reserved-device check
+        for (String reservedAdsOrSuperscript : new String[]{
+                "/opt/AUX:stream",
+                "/opt/com1:ads",
+                "/opt/COM\u00B9",
+                "/opt/com\u00B2.exe",
+                "/opt/LPT\u00B3 :alt",
+                "C:\\AUX:stream",
+                "C:\\CON :ads.txt",
+                "C:\\COM\u00B9",
+                "C:\\COM\u00B2.exe",
+                "C:\\LPT\u00B2.bat"
+        }) {
+            props.setDockerBin(reservedAdsOrSuperscript);
+            assertThatThrownBy(bridge::resolveDockerBin)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Windows reserved device name");
         }
         for (String allowedName : new String[]{"com10.exe", "null.exe", "console-docker.exe"}) {
             Path allowedPath = tempDir.resolve("console").resolve(allowedName).toAbsolutePath().normalize();
@@ -139,11 +171,27 @@ class DockerContainerBridgeTest {
                 "C:",
                 "C:work",
                 tempDir.resolve("CON").toAbsolutePath().toString(),
-                tempDir.resolve("sub").resolve("lpt1.dir").toAbsolutePath().toString()
+                tempDir.resolve("sub").resolve("lpt1.dir").toAbsolutePath().toString(),
+                tempDir.resolve("COM\u00B9").toAbsolutePath().toString(),
+                tempDir.resolve("com\u00B2.dir").toAbsolutePath().toString(),
+                tempDir.resolve("LPT\u00B3").toAbsolutePath().toString(),
+                "/opt/AUX:stream"
         }) {
             props.setWorkDir(badWorkDir);
             assertThatThrownBy(() -> bridge.createWorkTempFile("pre-", ".tmp"))
                     .isInstanceOf(IllegalArgumentException.class);
+        }
+        for (String reservedWorkDir : new String[]{
+                "/opt/AUX:stream",
+                "/opt/COM\u00B9",
+                "/opt/lpt\u00B2.dir",
+                "C:\\AUX:stream",
+                "C:\\COM\u00B2"
+        }) {
+            props.setWorkDir(reservedWorkDir);
+            assertThatThrownBy(bridge::resolveWorkDir)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Windows reserved device name");
         }
 
         Path unnormalizedWorkDir = tempDir.resolve("nested").resolve("..").resolve("work");
@@ -153,8 +201,11 @@ class DockerContainerBridgeTest {
         assertThat(created.isAbsolute()).isTrue();
         assertThat(created.toString()).doesNotContain("..");
         assertThat(created.getParent()).isEqualTo(unnormalizedWorkDir.toAbsolutePath().normalize());
+        Files.deleteIfExists(created);
 
         assertThatThrownBy(() -> DockerContainerBridge.validateDestinationPath(null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> bridge.copyFromContainer("/opt/app.jar", unnormalizedWorkDir.resolve("x.jar"), -1))
                 .isInstanceOf(IllegalArgumentException.class);
         for (String badDest : new String[]{
                 "\\\\evil.example\\share\\out.jar",
@@ -162,35 +213,256 @@ class DockerContainerBridgeTest {
                 "\\/evil.example/share/out.jar",
                 "/\\evil.example\\share\\out.jar",
                 "CON",
-                tempDir.resolve("aux.jar").toAbsolutePath().toString()
+                tempDir.resolve("aux.jar").toAbsolutePath().toString(),
+                tempDir.resolve("COM\u00B9").toAbsolutePath().toString(),
+                tempDir.resolve("com\u00B2.jar").toAbsolutePath().toString(),
+                tempDir.resolve("LPT\u00B3.jar").toAbsolutePath().toString()
         }) {
             assertThatThrownBy(() -> bridge.copyFromContainer("/opt/app.jar", Path.of(badDest)))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isExactlyInstanceOf(IllegalArgumentException.class);
         }
+        if (!isWindows()) {
+            assertThatThrownBy(() -> DockerContainerBridge.validateDestinationPath(Path.of("/opt/AUX:stream")))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Windows reserved device name");
+        }
+        assertThatThrownBy(() -> DockerContainerBridge.validateDestinationPath(
+                tempDir.resolve("LPT\u00B2.jar").toAbsolutePath()))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Windows reserved device name");
+
+        // Destination outside work-dir must be rejected
+        assertThatThrownBy(() -> bridge.copyFromContainer("/opt/app.jar", tempDir.resolve("outside.jar")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("work-dir");
 
         Path argsLog = tempDir.resolve("cp-args.txt");
-        Path stubBin = createStubBin(
-                tempDir,
-                "cp-args-docker",
-                "@echo %1>%~dp0cp-args.txt\r\n@echo %2>>%~dp0cp-args.txt\r\n@echo %3>>%~dp0cp-args.txt\r\n",
-                "#!/bin/sh\nprintf '%s\\n%s\\n%s\\n' \"$1\" \"$2\" \"$3\" > '" + argsLog + "'\n"
-        );
+        Path tarFixture = tempDir.resolve("fixture.tar");
+        Files.write(tarFixture, TestTarArchives.singleRegularFile("app.jar", "jar-bytes".getBytes(StandardCharsets.UTF_8)));
+        Path stubBin = createTarStreamingStub(tempDir, "cp-args-docker", tarFixture, argsLog);
         props.setDockerBin(stubBin.toString());
         props.setSonarContainer("sonarqube");
 
-        Path unnormalizedDest = tempDir.resolve("sub").resolve("..").resolve("copied.jar");
+        Path unnormalizedDest = unnormalizedWorkDir.resolve("sub").resolve("..").resolve("copied.jar");
         bridge.copyFromContainer("/opt/app.jar", unnormalizedDest);
         assertThat(Files.readAllLines(argsLog)).containsExactly(
                 "cp",
                 "sonarqube:/opt/app.jar",
-                unnormalizedDest.toAbsolutePath().normalize().toString()
+                "-"
+        );
+        assertThat(Files.readString(unnormalizedDest, StandardCharsets.UTF_8)).isEqualTo("jar-bytes");
+
+        Path leadingDashInWork = unnormalizedWorkDir.resolve("-evil.jar");
+        bridge.copyFromContainer("/opt/app.jar", leadingDashInWork);
+        assertThat(Files.readAllLines(argsLog)).containsExactly(
+                "cp",
+                "sonarqube:/opt/app.jar",
+                "-"
+        );
+        assertThat(Files.readString(leadingDashInWork, StandardCharsets.UTF_8)).isEqualTo("jar-bytes");
+    }
+
+    @Test
+    void rejectsNonRegularAndOversizedContainerTarEntriesWithoutCreatingHostLinksOrFiles(@TempDir Path tempDir)
+            throws Exception {
+        Path workDir = Files.createDirectory(tempDir.resolve("work"));
+        Path canary = tempDir.resolve("canary-secret.txt");
+        Files.writeString(canary, "TOP-SECRET-HOST-FILE", StandardCharsets.UTF_8);
+
+        L10nAppProperties props = new L10nAppProperties();
+        props.setWorkDir(workDir.toString());
+        props.setSonarContainer("sonarqube");
+        DockerContainerBridge bridge = new DockerContainerBridge(props, Duration.ofSeconds(5));
+
+        List<byte[]> forbiddenArchives = List.of(
+                TestTarArchives.nonRegularEntry("messages.js", (byte) '2', canary.toAbsolutePath().toString()),
+                TestTarArchives.nonRegularEntry("messages.js", (byte) '2', "../canary-secret.txt"),
+                TestTarArchives.nonRegularEntry("messages.js", (byte) '2', "\\\\evil.example\\share\\leak"),
+                TestTarArchives.nonRegularEntry("messages.js", (byte) '2', "\\??\\UNC\\evil.example\\share\\leak"),
+                TestTarArchives.paxRegularFile("messages.js", new byte[0], "linkpath=" + canary.toAbsolutePath()),
+                TestTarArchives.nonRegularEntry("messages.js", (byte) '1', canary.toAbsolutePath().toString()),
+                TestTarArchives.nonRegularEntry("messages.js", (byte) '6', ""),
+                TestTarArchives.nonRegularEntry("messages.js", (byte) '3', ""),
+                TestTarArchives.nonRegularEntry("messages.js", (byte) '4', ""),
+                TestTarArchives.nonRegularEntry("messages.js", (byte) '5', ""),
+                TestTarArchives.nonRegularEntry("././@LongLink", (byte) 'K', "target"),
+                TestTarArchives.twoRegularFiles("a.js", new byte[]{1}, "b.js", new byte[]{2}),
+                new byte[1024]
         );
 
-        Path leadingDashRel = Path.of("-evil.jar");
-        bridge.copyFromContainer("/opt/app.jar", leadingDashRel);
-        String passedDest = Files.readAllLines(argsLog).get(2);
-        assertThat(passedDest).isEqualTo(leadingDashRel.toAbsolutePath().normalize().toString());
-        assertThat(passedDest).doesNotStartWith("-");
+        int idx = 0;
+        for (byte[] archive : forbiddenArchives) {
+            Path tarFile = tempDir.resolve("bad-" + (idx++) + ".tar");
+            Files.write(tarFile, archive);
+            props.setDockerBin(createTarStreamingStub(tempDir, "bad-tar-" + idx, tarFile, null).toString());
+
+            Path dest = bridge.createWorkTempFile("sq-test-", ".tmp");
+            assertThatThrownBy(() -> bridge.copyFromContainer("/opt/sonarqube/messages.js", dest, 1024))
+                    .isInstanceOf(IOException.class);
+            assertThat(Files.exists(dest, LinkOption.NOFOLLOW_LINKS))
+                    .as("Temporary destination must be deleted on rejected tar entry #" + idx)
+                    .isFalse();
+            assertThat(Files.readString(canary, StandardCharsets.UTF_8)).isEqualTo("TOP-SECRET-HOST-FILE");
+            try (var remaining = Files.list(workDir)) {
+                assertThat(remaining).isEmpty();
+            }
+        }
+
+        // PAX size & GNU long-name valid archives succeed; oversized archive fails during transfer and deletes dest
+        Path paxOkTar = tempDir.resolve("pax-ok.tar");
+        Files.write(paxOkTar, TestTarArchives.paxRegularFile("messages.js", "pax-body".getBytes(StandardCharsets.UTF_8), null));
+        props.setDockerBin(createTarStreamingStub(tempDir, "pax-ok-docker", paxOkTar, null).toString());
+        Path paxDest = bridge.createWorkTempFile("sq-pax-", ".js");
+        bridge.copyFromContainer("/opt/sonarqube/messages.js", paxDest, 64);
+        assertThat(Files.readString(paxDest, StandardCharsets.UTF_8)).isEqualTo("pax-body");
+        Files.deleteIfExists(paxDest);
+
+        Path gnuOkTar = tempDir.resolve("gnu-ok.tar");
+        Files.write(gnuOkTar, TestTarArchives.gnuLongNameRegularFile("a/".repeat(70) + "messages.js",
+                "gnu-body".getBytes(StandardCharsets.UTF_8)));
+        props.setDockerBin(createTarStreamingStub(tempDir, "gnu-ok-docker", gnuOkTar, null).toString());
+        Path gnuDest = bridge.createWorkTempFile("sq-gnu-", ".js");
+        bridge.copyFromContainer("/opt/sonarqube/messages.js", gnuDest, 64);
+        assertThat(Files.readString(gnuDest, StandardCharsets.UTF_8)).isEqualTo("gnu-body");
+        Files.deleteIfExists(gnuDest);
+
+        Path oversizedTar = tempDir.resolve("oversized.tar");
+        Files.write(oversizedTar, TestTarArchives.singleRegularFile("big.js", "X".repeat(2048).getBytes(StandardCharsets.UTF_8)));
+        props.setDockerBin(createTarStreamingStub(tempDir, "oversized-docker", oversizedTar, null).toString());
+        Path overDest = bridge.createWorkTempFile("sq-over-", ".js");
+        assertThatThrownBy(() -> bridge.copyFromContainer("/opt/sonarqube/big.js", overDest, 512))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("exceeds maximum allowed bytes");
+        assertThat(Files.exists(overDest, LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+        Path hugeHeaderTar = tempDir.resolve("huge-header.tar");
+        Files.write(hugeHeaderTar, TestTarArchives.declaredSizeHeaderOnly("huge.jar", 512L * 1024 * 1024));
+        props.setDockerBin(createTarStreamingStub(tempDir, "huge-hdr-docker", hugeHeaderTar, null).toString());
+        Path hugeDest = bridge.createWorkTempFile("sq-huge-", ".jar");
+        assertThatThrownBy(() -> bridge.copyFromContainer("/opt/sonarqube/huge.jar", hugeDest, 1024))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("exceeds maximum allowed bytes");
+        assertThat(Files.exists(hugeDest, LinkOption.NOFOLLOW_LINKS)).isFalse();
+    }
+
+    @Test
+    void rejectsReparseDirectoryLinksOnWorkDirAndDestinationWithoutFollowingTarget(@TempDir Path tempDir)
+            throws Exception {
+        Path workDir = Files.createDirectory(tempDir.resolve("work"));
+        Path outsideDir = Files.createDirectory(tempDir.resolve("outside-dir"));
+        Path canaryInOutside = outsideDir.resolve("canary.txt");
+        Files.writeString(canaryInOutside, "UNTOUCHED", StandardCharsets.UTF_8);
+
+        // 1) work-dir itself or ancestor is a directory link / NTFS junction -> rejected on all OSes without privilege
+        Path linkedWorkDir = tempDir.resolve("linked-work");
+        createDirectoryLinkOrJunction(linkedWorkDir, outsideDir);
+
+        L10nAppProperties badWorkProps = new L10nAppProperties();
+        badWorkProps.setWorkDir(linkedWorkDir.toString());
+        DockerContainerBridge badWorkBridge = new DockerContainerBridge(badWorkProps, Duration.ofSeconds(5));
+        assertThatThrownBy(() -> badWorkBridge.createWorkTempFile("sq-", ".tmp"))
+                .isInstanceOf(IOException.class);
+
+        // 2) Pre-existing and post-copy destination replaced with directory junction / symlink -> rejected & removed, target preserved
+        Path workReal = workDir.toRealPath(LinkOption.NOFOLLOW_LINKS);
+        Path destLink1 = workDir.resolve("dest-link-pre");
+        createDirectoryLinkOrJunction(destLink1, outsideDir);
+        assertThatThrownBy(() -> DockerContainerBridge.verifyDestinationBeforeWrite(destLink1, workReal))
+                .isInstanceOf(IOException.class);
+        assertThat(Files.exists(destLink1, LinkOption.NOFOLLOW_LINKS)).isFalse();
+        assertThat(Files.exists(canaryInOutside)).isTrue();
+
+        Path destLink2 = workDir.resolve("dest-link-post");
+        createDirectoryLinkOrJunction(destLink2, outsideDir);
+        assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(destLink2, workReal, 1024))
+                .isInstanceOf(IOException.class);
+        assertThat(Files.exists(destLink2, LinkOption.NOFOLLOW_LINKS)).isFalse();
+        assertThat(Files.readString(canaryInOutside, StandardCharsets.UTF_8)).isEqualTo("UNTOUCHED");
+
+        // 3) Destination outside work-dir or exceeding maxBytes in post-copy check -> rejected & cleaned up
+        Path outsideFile = outsideDir.resolve("escaped.js");
+        Files.writeString(outsideFile, "ok", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> DockerContainerBridge.verifyDestinationBeforeWrite(outsideFile, workReal))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("work-dir");
+        assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(outsideFile, workReal, 1024))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("escaped work-dir");
+        assertThat(Files.exists(outsideFile, LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+        Path oversizedInsideWork = workDir.resolve("oversized-post.js");
+        Files.writeString(oversizedInsideWork, "0123456789", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(oversizedInsideWork, workReal, 4))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("exceeds maximum allowed bytes");
+        assertThat(Files.exists(oversizedInsideWork, LinkOption.NOFOLLOW_LINKS)).isFalse();
+    }
+
+    @Test
+    void rejectsHostFileSymlinksAndPosixFifoInPostCopyCheck(@TempDir Path tempDir) throws Exception {
+        Path workDir = Files.createDirectory(tempDir.resolve("work"));
+        Path workReal = workDir.toRealPath(LinkOption.NOFOLLOW_LINKS);
+        Path canary = tempDir.resolve("canary-host.txt");
+        Files.writeString(canary, "SENSITIVE", StandardCharsets.UTF_8);
+
+        Path absLink = workDir.resolve("abs-link.js");
+        try {
+            Files.createSymbolicLink(absLink, canary.toAbsolutePath());
+        } catch (FileSystemException | UnsupportedOperationException ex) {
+            if (isWindows()) {
+                Assumptions.abort("Windows file symbolic link requires Developer Mode or SeCreateSymbolicLinkPrivilege: "
+                        + ex.getMessage());
+                return;
+            }
+            throw ex;
+        }
+
+        assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(absLink, workReal, 1024))
+                .isInstanceOf(IOException.class);
+        assertThat(Files.exists(absLink, LinkOption.NOFOLLOW_LINKS)).isFalse();
+        assertThat(Files.readString(canary, StandardCharsets.UTF_8)).isEqualTo("SENSITIVE");
+
+        Path relLink = workDir.resolve("rel-link.js");
+        Files.createSymbolicLink(relLink, Path.of("../canary-host.txt"));
+        assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(relLink, workReal, 1024))
+                .isInstanceOf(IOException.class);
+        assertThat(Files.exists(relLink, LinkOption.NOFOLLOW_LINKS)).isFalse();
+        assertThat(Files.readString(canary, StandardCharsets.UTF_8)).isEqualTo("SENSITIVE");
+
+        if (!isWindows()) {
+            Path fifo = workDir.resolve("pipe.js");
+            int rc = new ProcessBuilder("mkfifo", fifo.toString()).start().waitFor();
+            assertThat(rc).isZero();
+            assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(fifo, workReal, 1024))
+                    .isInstanceOf(IOException.class);
+            assertThat(Files.exists(fifo, LinkOption.NOFOLLOW_LINKS)).isFalse();
+        }
+    }
+
+    private static Path createTarStreamingStub(Path tempDir, String name, Path tarFile, Path argsLog)
+            throws IOException {
+        String winArgs = argsLog == null ? "" : "@echo %1>\"" + argsLog + "\"\r\n"
+                + "@echo %2>>\"" + argsLog + "\"\r\n"
+                + "@echo %3>>\"" + argsLog + "\"\r\n";
+        String winBody = winArgs + "@type \"" + tarFile.toAbsolutePath() + "\"\r\n";
+        String unixArgs = argsLog == null ? "" : "printf '%s\\n%s\\n%s\\n' \"$1\" \"$2\" \"$3\" > '" + argsLog + "'\n";
+        String unixBody = "#!/bin/sh\n" + unixArgs + "cat '" + tarFile.toAbsolutePath() + "'\n";
+        return createStubBin(tempDir, name, winBody, unixBody);
+    }
+
+    static void createDirectoryLinkOrJunction(Path link, Path targetDir) throws Exception {
+        if (isWindows()) {
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J",
+                    link.toAbsolutePath().toString(), targetDir.toAbsolutePath().toString())
+                    .redirectErrorStream(true)
+                    .start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            if (p.waitFor() != 0) {
+                throw new IOException("mklink /J failed: " + out);
+            }
+        } else {
+            Files.createSymbolicLink(link, targetDir.toAbsolutePath());
+        }
     }
 
     @Test
@@ -310,8 +582,8 @@ class DockerContainerBridgeTest {
                 + ":wait_" + labelSuffix + "\r\n"
                 + "@if exist \"" + target + "\" goto ready_" + labelSuffix + "\r\n"
                 + "@set /a _w" + labelSuffix + "+=1\r\n"
-                + "@if %_w" + labelSuffix + "% GEQ 200 goto ready_" + labelSuffix + "\r\n"
-                + "@ping -n 1 127.0.0.1 >nul\r\n"
+                + "@if %_w" + labelSuffix + "% GEQ 60 goto ready_" + labelSuffix + "\r\n"
+                + "@pathping -n -q 1 -p 50 127.0.0.1 >nul\r\n"
                 + "@goto wait_" + labelSuffix + "\r\n"
                 + ":ready_" + labelSuffix + "\r\n";
     }
@@ -372,8 +644,16 @@ class DockerContainerBridgeTest {
 
     @Test
     void terminatesDescendantProcessTreeAndReaderOnTimeoutAndOverflow(@TempDir Path tempDir) throws Exception {
-        Path holdPs1 = tempDir.resolve("parent-alive-hold.ps1");
-        writeAtomicHoldPs1(holdPs1, 8);
+        Path spawnGrandchildPs1 = tempDir.resolve("spawn-grandchild.ps1");
+        Files.writeString(
+                spawnGrandchildPs1,
+                "$gc = Start-Process -FilePath 'ping.exe' -ArgumentList '-n','30','127.0.0.1' -PassThru -WindowStyle Hidden\r\n"
+                        + "$tmp = \"$($args[0]).tmp\"\r\n"
+                        + "[System.IO.File]::WriteAllText($tmp, \"$($gc.Id)\")\r\n"
+                        + "Move-Item -LiteralPath $tmp -Destination $args[0] -Force\r\n"
+                        + "if ($args.Count -gt 1 -and $args[1]) { Write-Output $args[1] }\r\n"
+                        + "Start-Sleep -Seconds 8\r\n"
+        );
 
         Path pid1 = tempDir.resolve("desc-timeout.pid");
         Path pid2 = tempDir.resolve("desc-overflow.pid");
@@ -382,9 +662,7 @@ class DockerContainerBridgeTest {
             Path timeoutBin = createStubBin(
                     tempDir,
                     "desc-timeout-docker",
-                    "@start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid1 + "\"\r\n"
-                            + windowsWaitForFile(pid1, "t1")
-                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 8\"\r\n",
+                    "@powershell -NoProfile -File \"" + spawnGrandchildPs1 + "\" \"" + pid1 + "\"\r\n",
                     "#!/bin/sh\nsleep 8 &\necho $! > '" + pid1 + ".tmp' && mv '" + pid1 + ".tmp' '" + pid1
                             + "'\nwait\n"
             );
@@ -392,8 +670,8 @@ class DockerContainerBridgeTest {
             props.setDockerBin(timeoutBin.toString());
             props.setSonarContainer("sonarqube");
 
-            Duration timeout = isWindows() ? Duration.ofMillis(1500) : Duration.ofMillis(500);
-            long maxTimeoutElapsed = isWindows() ? 4500L : 2000L;
+            Duration timeout = isWindows() ? Duration.ofMillis(2000) : Duration.ofMillis(500);
+            long maxTimeoutElapsed = isWindows() ? 5500L : 2000L;
             DockerContainerBridge shortTimeoutBridge = new DockerContainerBridge(
                     props, timeout, 1024, Duration.ofMillis(300));
             long start1 = System.nanoTime();
@@ -409,10 +687,7 @@ class DockerContainerBridgeTest {
             Path overflowBin = createStubBin(
                     tempDir,
                     "desc-overflow-docker",
-                    "@start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid2 + "\"\r\n"
-                            + windowsWaitForFile(pid2, "o2")
-                            + "@echo " + big + "\r\n"
-                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 8\"\r\n",
+                    "@powershell -NoProfile -File \"" + spawnGrandchildPs1 + "\" \"" + pid2 + "\" \"" + big + "\"\r\n",
                     "#!/bin/sh\nsleep 8 &\necho $! > '" + pid2 + ".tmp' && mv '" + pid2 + ".tmp' '" + pid2
                             + "'\nprintf '%s\\n' '" + big + "'\nwait\n"
             );
@@ -561,14 +836,14 @@ class DockerContainerBridgeTest {
                     "escaped-timeout-docker",
                     "@cmd.exe /c start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid2 + "\"\r\n"
                             + windowsWaitForFile(pid2, "e2")
-                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 8\"\r\n",
+                            + "@ping -n 10 127.0.0.1 >nul\r\n",
                     "#!/bin/sh\nsh -c 'sleep 8 & p=$!; echo $p > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"' _ '"
                             + pid2 + "'\nsleep 8\n"
             );
             props.setDockerBin(escapedTimeoutBin.toString());
 
-            Duration escapedTimeout = isWindows() ? Duration.ofMillis(1500) : Duration.ofMillis(500);
-            long maxTimeoutElapsed = isWindows() ? 4500L : 2000L;
+            Duration escapedTimeout = isWindows() ? Duration.ofMillis(2000) : Duration.ofMillis(500);
+            long maxTimeoutElapsed = isWindows() ? 5500L : 2000L;
             DockerContainerBridge shortTimeoutBridge = new DockerContainerBridge(
                     props, escapedTimeout, 1024, Duration.ofMillis(300));
             long start2 = System.nanoTime();
@@ -585,7 +860,8 @@ class DockerContainerBridgeTest {
                     tempDir,
                     "escaped-interrupt-docker",
                     "@cmd.exe /c start /b powershell -NoProfile -File \"" + holdPs1 + "\" \"" + pid3 + "\"\r\n"
-                            + "@powershell -NoProfile -Command \"Start-Sleep -Seconds 8\"\r\n",
+                            + windowsWaitForFile(pid3, "e3")
+                            + "@ping -n 10 127.0.0.1 >nul\r\n",
                     "#!/bin/sh\nsh -c 'sleep 8 & p=$!; echo $p > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"' _ '"
                             + pid3 + "'\nsleep 8\n"
             );
