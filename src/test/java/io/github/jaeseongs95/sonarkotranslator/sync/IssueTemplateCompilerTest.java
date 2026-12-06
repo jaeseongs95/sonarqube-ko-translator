@@ -194,7 +194,7 @@ class IssueTemplateCompilerTest {
                 assertThat(Pattern.compile(rx).matcher(adversarial).matches()).isFalse();
             }
         }
-        assertThat(rowCount).isEqualTo(2935);
-        assertThat(distinctRules).hasSize(1835);
+        assertThat(rowCount).isEqualTo(2944);
+        assertThat(distinctRules).hasSize(1840);
     }
 }
