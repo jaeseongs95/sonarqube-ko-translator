@@ -17,13 +17,13 @@
 | `SPRING_SQL_INIT_MODE` | `spring.sql.init.mode` | string | 아니오 | `always` | 런타임 + CLI | 기동 시 `classpath:schema.sql` 자동 실행 여부 (`always` 또는 `never`) |
 | `SONAR_L10N_RELOAD_INTERVAL_MS` | `sonar.l10n.reload-interval-ms` | long (ms) | 아니오 | `60000` | 런타임 | 주기적 `MAX(modi_dttm)` 캐시 변경 감지 간격 |
 | `SONAR_L10N_MAX_TRANSFORM_BYTES` | `sonar.l10n.max-transform-bytes` | long (bytes) | 아니오 | `33554432` | 런타임 | 응답 변환을 위해 버퍼링하는 최대 JSON 본문 크기(초과 시 원문 스트림 통과) |
-| `SONAR_L10N_API_URL` | `sonar.l10n.api-url` | string (URI) | 아니오 | `http://127.0.0.1:9001` | CLI `sync` | `sync` 시 SonarQube 버전·메타데이터 조회용 API URL |
+| `SONAR_L10N_API_URL` | `sonar.l10n.api-url` | string (URI) | 아니오 | `http://127.0.0.1:9001` | CLI `sync` | `sync` 시 SonarQube 버전·메타데이터 조회용 API URL(응답 본문 `32MiB` 상한 적용) |
 | `SONAR_L10N_SONAR_DB_URL` | `sonar.l10n.sonar-db-url` | string (JDBC) | 아니오 | `jdbc:postgresql://127.0.0.1:5433/sonarqube` | CLI `sync` | SonarQube 코어 DB 읽기 전용 JDBC URL |
 | `SONAR_L10N_SONAR_DB_USERNAME` | `sonar.l10n.sonar-db-username` | string | 아니오 | `${SPRING_DATASOURCE_USERNAME}` (`sonar`) | CLI `sync` | SonarQube DB 읽기 전용 사용자명 |
 | `SONAR_L10N_SONAR_DB_PASSWORD` | `sonar.l10n.sonar-db-password` | string | 아니오 | `${SPRING_DATASOURCE_PASSWORD}` | CLI `sync` | SonarQube DB 읽기 전용 비밀번호 |
 | `SONAR_L10N_CONTAINER` | `sonar.l10n.sonar-container` | string | 아니오 | `sonarqube` | CLI `sync` | 웹 JS 번들·분석기 JAR 추출 대상 컨테이너 이름(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`) |
-| `SONAR_L10N_WORK_DIR` | `sonar.l10n.work-dir` | string (path) | 아니오 | `/opt/sonarqube-l10n/work` | CLI `sync` | 컨테이너 파일 임시 추출 작업 디렉터리(경로 안전성 검증 및 정규화 적용) |
-| `SONAR_L10N_DOCKER_BIN` | `sonar.l10n.docker-bin` | string (path) | 아니오 | `/usr/bin/docker` | CLI `sync` | Docker CLI 실행 파일의 절대 경로(상대 경로·단순 명령 이름 및 안전하지 않은 호스트 경로 거부) |
+| `SONAR_L10N_WORK_DIR` | `sonar.l10n.work-dir` | string (path) | 아니오 | `/opt/sonarqube-l10n/work` | CLI `sync` | 컨테이너 파일 임시 추출 작업 디렉터리(UNC·예약 장치명·심볼릭 링크/재해석 지점 거부 및 `NOFOLLOW_LINKS` 정규 파일 검증 적용) |
+| `SONAR_L10N_DOCKER_BIN` | `sonar.l10n.docker-bin` | string (path) | 아니오 | `/usr/bin/docker` | CLI `sync` | Docker CLI 실행 파일의 로컬 절대 경로(상대 경로·단순 명령 이름·UNC/디바이스 경로·Windows 예약 장치명 거부) |
 
 ## `application.yml` 기본 설정
 

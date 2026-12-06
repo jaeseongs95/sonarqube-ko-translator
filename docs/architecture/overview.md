@@ -71,4 +71,4 @@ flowchart LR
 
 - **플러그인 대신 프록시 방식 채택**: 추가 JVM 프로세스 하나를 운영하는 대신 SonarQube 플러그인 ABI 종속성과 라이선스 결합을 제거했습니다.
 - **`issue.effort` 의도적 원문 유지**: SonarQube 웹 UI가 `5 min`, `10 min` 같은 작업량을 `/[a-zA-Z]+/g` 정규식으로 직접 파싱하므로 단위 유실을 막기 위해 원문을 유지하고 `work_duration.*` UI 레이블만 한국어화합니다.
-- **아키텍처 결정 기록**: [ADR 목차](decisions/README.md)에서 [ADR-0001](decisions/0001-plugin-free-reverse-proxy.md), [ADR-0002](decisions/0002-two-tier-issue-and-warning-templates.md), [ADR-0003](decisions/0003-strict-ansi-sql-and-proven-parsers.md)의 상세 배경을 확인할 수 있습니다.
+- **아키텍처 결정 기록**: [ADR 목차](decisions/README.md)에서 [ADR-0001](decisions/0001-plugin-free-reverse-proxy.md), [ADR-0002](decisions/0002-two-tier-issue-and-warning-templates.md), [ADR-0003](decisions/0003-strict-ansi-sql-and-proven-parsers.md), [ADR-0004](decisions/0004-sonarqube-aligned-release-versioning.md), [ADR-0005](decisions/0005-retroactive-retagging-manifest-boundary.md)의 상세 배경을 확인할 수 있습니다.

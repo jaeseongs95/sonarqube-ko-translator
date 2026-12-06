@@ -2,7 +2,7 @@
 
 [문서 목차](../../guide.md) · [ADR 목록](README.md)
 
-- **상태**: Accepted
+- **상태**: Superseded by [ADR-0005](0005-retroactive-retagging-manifest-boundary.md)
 - **날짜**: 2026-12-06
 
 ## 배경

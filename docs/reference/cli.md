@@ -2,7 +2,7 @@
 
 [문서 목차](../guide.md)
 
-이 문서는 `SonarKoTranslatorApplication`, `CliDispatcher`, `CliCommandsConfig`에 구현된 CLI 호출 규약, 서브커맨드, `sync` 스코프, 입출력 파일 형식, 표준 출력 요약을 명세합니다.
+이 문서는 `SonarKoTranslatorApplication`, `CliDispatcher`, `CliCommandsConfig`에 구현된 CLI 호출 규약, 서브커맨드, `sync` 스코프, 입출력 파일 형식, 입력·자원 상한 및 표준 출력 요약을 명세합니다.
 
 ## 호출 규약
 
@@ -35,7 +35,7 @@ java [jvm-options] -jar sonarqube-ko-translator.jar [command] [--flag value ...]
 
 | 스코프 | 순서 | `all` 포함 | 원천 데이터 | 대상 테이블 |
 | --- | :---: | :---: | --- | --- |
-| `ui` | `10` | 예 | SonarQube 컨테이너 `web/js/messages-*.js`, `sonar-application-*.jar`(`core.properties`, `authbitbucket.properties`), `/api/l10n/index?locale=ko` | `ui_l10n_ko` (`UI_FRONTEND`, `UI_CORE`) |
+| `ui` | `10` | 예 | SonarQube 컨테이너 `web/js/messages-*.js`(오름차순 병합), `sonar-application-*.jar`(`core.properties`, `authbitbucket.properties`), `/api/l10n/index?locale=ko` | `ui_l10n_ko` (`UI_FRONTEND`, `UI_CORE`) |
 | `settings` | `20` | 예 | 선택적 `--settings-json <path>` 및 SonarQube 설정/플러그인 정의 | `ui_l10n_ko` (`SETTING`) |
 | `dashboards` | `30` | 예 | SonarQube 컨테이너 `sonar-application-*.jar` 내장 대시보드 정의 | `ui_l10n_ko` (`DASHBOARD`) |
 | `rules` | `40` | 예 | 읽기 전용 SonarQube DB 활성 코딩 규칙(`__name__` 및 HTML 섹션) | `rule_l10n_ko` |
@@ -47,18 +47,32 @@ java [jvm-options] -jar sonarqube-ko-translator.jar [command] [--flag value ...]
 
 | 커맨드 | 형식 | 스키마 |
 | --- | --- | --- |
-| `sync --settings-json` | JSON 또는 Gzip JSON (`JsonFileSupport.readJsonAny`, 64MiB 상한) | 설정 항목 배열(`[{ "key": "...", "category": "...", "name": "...", "description": "..." }]`) |
-| `import-ui --in` | JSON (`JsonFileSupport.readJsonAny`) | `msg_key` -> 한국어 문자열 맵(`{ "key": "ko" }`); 공백 값은 건너뜀 |
+| `sync --settings-json` | JSON 또는 Gzip JSON (`JsonFileSupport.readJsonAny`, 스트리밍 `64MiB` 상한) | 설정 항목 배열(`[{ "key": "...", "category": "...", "name": "...", "description": "..." }]`) |
+| `import-ui --in` | JSON 또는 Gzip JSON (`JsonFileSupport.readJsonAny`, 스트리밍 `64MiB` 상한) | `msg_key` -> 한국어 문자열 맵(`{ "key": "ko" }`); 공백 값은 건너뜀 |
 | `extract-rules --out` | Gzip JSONL | 줄당 JSON 객체: `{ "id": "<seg_id>", "k": "title\|body\|comment", "t": "<source>" }` |
-| `reconstruct-rules --in` | JSON 또는 Gzip JSON | `segment_id` -> 한국어 문자열 맵(`{ "seg_id": "ko" }`) |
+| `reconstruct-rules --in` | JSON 또는 Gzip JSON (`JsonFileSupport.readJsonAny`, 스트리밍 `64MiB` 상한) | `segment_id` -> 한국어 문자열 맵(`{ "seg_id": "ko" }`) |
 | `extract-issues --out` | Gzip JSONL | 정밀 항목: `{ "id": "issue:<rule_key>\|<src_sha256>", "k": "issue", "r": "<rule_key>", "t": "<src_text>" }`<br>템플릿 항목: `{ "id": "tpl:<rule_key>\|<template_sha256>", "k": "template", "r": "<rule_key>", "t": "<src_template>" }` |
-| `import-issues --in` | JSON 또는 Gzip JSON | `issue:<rule_key>\|<src_sha256>` 또는 `tpl:<rule_key>\|<template_sha256>` -> 한국어 문자열 맵 |
-| `export-seed` / `import-seed` | Gzip JSONL | `ui_l10n_ko.jsonl.gz`, `rule_l10n_ko.jsonl.gz`, `issue_msg_template_ko.jsonl.gz` (`issue_msg_ko` 제외) |
+| `import-issues --in` | JSON 또는 Gzip JSON (`JsonFileSupport.readJsonAny`, 스트리밍 `64MiB` 상한) | `issue:<rule_key>\|<src_sha256>` 또는 `tpl:<rule_key>\|<template_sha256>` -> 한국어 문자열 맵 |
+| `export-seed` / `import-seed` | Gzip JSONL (`256MiB` 총량·줄당 `2Mi` 문자 상한) | `ui_l10n_ko.jsonl.gz`, `rule_l10n_ko.jsonl.gz`, `issue_msg_template_ko.jsonl.gz` (`issue_msg_ko` 제외) |
+
+## 입력·자원 상한 및 컨테이너 추출 규약
+
+모든 CLI 파일·스트림·컨테이너·API 입력은 실제로 읽은 바이트(또는 문자) 기준으로 아래 상한을 강제하며, 초과하거나 비정규 항목이 감지되면 제어된 예외(`IOException` / `UncheckedIOException` / `IllegalStateException`)로 중단하고 임시 파일을 정리하며 DB 반영을 수행하지 않습니다.
+
+| 경계 | 상한 및 검증 규칙 |
+| --- | --- |
+| 로컬 JSON / Gzip JSON 파일 (`readJsonAny`) | 평문·압축 해제 모두 스트리밍 누적 최대 `64MiB` (`67,108,864`바이트) |
+| 로컬 Gzip JSONL 시드 (`forEachJsonlGz`) | 압축 해제 누적 최대 `256MiB` (`268,435,456`바이트), 단일 행 최대 `2,097,152`문자 |
+| `sync` SonarQube HTTP API 응답 (`RestSonarApiClient`) | `/api/system/status`, `/api/l10n/index?locale=ko` 모두 `Content-Length` 및 스트리밍 본문 최대 `32MiB` (`33,554,432`바이트), 연결 타임아웃 `10`초, 읽기 타임아웃 `30`초 |
+| 컨테이너 명령 표준 출력 (`DockerContainerBridge.exec`) | 최대 `16MiB` (`16,777,216`바이트), 명령 타임아웃 `60`초 |
+| 컨테이너 파일 전송 (`DockerContainerBridge.copyFromContainer`) | 호스트 압축 해제 없이 `docker cp <container>:<path> -` tar 스트림을 직접 검증해 단일 일반 파일(regular file) 엔트리 1개만 허용(심볼릭 링크·하드링크·FIFO·장치·디렉터리 거부), 작업 디렉터리 직계 `NOFOLLOW_LINKS` 검증, 단일 파일 기본 최대 `256MiB` (`268,435,456`바이트) |
+| 프론트엔드 `messages-*.js` 번들 (`UiSyncTask`) | 1회 실행당 최대 `256`개 번들, 단일 번들 최대 `16MiB` (`16,777,216`바이트 / `16,777,216`문자), 분할 번들 누적 최대 `64MiB` (`67,108,864`바이트) |
+| 컨테이너 JAR 엔트리 압축 해제 (`BoundedJarReader`) | 단일 엔트리 최대 `16MiB` (`16,777,216`바이트), 애플리케이션 JAR(`ui`·`dashboards`) 누적 최대 `64MiB` (`67,108,864`바이트), 플러그인/스캐너 JAR당 누적 최대 `256MiB` (`268,435,456`바이트), `issue-templates`·`warnings` 1회 실행 누적 최대 `1GiB` (`1,073,741,824`바이트) |
 
 ## 표준 출력 요약 및 종료 코드
 
 - **종료 코드 `0`**: 명령이 정상 완료되고 트랜잭션이 커밋됨.
-- **0이 아닌 종료 코드**: 잘못된 커맨드/옵션(`IllegalArgumentException`), 데이터베이스 오류, 파일 또는 컨테이너 I/O 오류 발생.
+- **0이 아닌 종료 코드**: 잘못된 커맨드/옵션(`IllegalArgumentException`), 데이터베이스 오류, 파일·API·컨테이너 I/O 또는 자원 상한 초과 오류 발생.
 
 표준 출력 예시:
 

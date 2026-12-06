@@ -2,7 +2,7 @@
 
 [문서 목차](../guide.md)
 
-이 문서는 `sonarqube-ko-translator`의 공식 릴리즈 버전 형식, 자리별 증분 규칙 및 배포 산출물 명명 규약의 정본입니다. 채택 배경과 대안 비교는 [ADR-0004](../architecture/decisions/0004-sonarqube-aligned-release-versioning.md)를 참고하세요.
+이 문서는 `sonarqube-ko-translator`의 공식 릴리즈 버전 형식, 자리별 증분 규칙, 배포 산출물 명명 규약 및 과거 소급 전환 릴리즈의 버전 경계에 대한 단일 정본입니다. 채택 배경과 결정 이력은 [ADR-0004](../architecture/decisions/0004-sonarqube-aligned-release-versioning.md) 및 [ADR-0005](../architecture/decisions/0005-retroactive-retagging-manifest-boundary.md)를 참고하세요.
 
 ## 버전 형식
 
@@ -11,7 +11,8 @@
 ```
 
 - **Git 태그**: `v<SQ_YY>.<SQ_M>.<FEATURE>.<PATCH>` (예: `v26.12.0.0`)
-- **Gradle `version` / JAR 파일명**: `sonarqube-ko-translator-<SQ_YY>.<SQ_M>.<FEATURE>.<PATCH>.jar` (예: `sonarqube-ko-translator-26.12.0.0.jar`)
+- **배포 JAR 파일명**: `sonarqube-ko-translator-<SQ_YY>.<SQ_M>.<FEATURE>.<PATCH>.jar` (예: `sonarqube-ko-translator-26.12.0.0.jar`)
+- **Gradle `version` 및 `META-INF/MANIFEST.MF` (`Implementation-Version`)**: `v26.12.0.0` 이후 모든 릴리즈에서 태그(`v` 제외) 및 배포 JAR 파일명 버전과 1:1로 일치합니다(`v26.11.0.0`~`v26.11.3.4` 소급 전환 예외는 아래 [소급 전환 릴리즈의 소스·매니페스트 버전 경계](#소급-전환-릴리즈의-소스매니페스트-버전-경계) 참고).
 
 | 자리 | 이름 | 값 범위 | 의미 |
 | --- | --- | --- | --- |
@@ -41,6 +42,23 @@
   - `v26.11.0.0`~`v26.11.2.0`: 구 SonarQube 언어 플러그인 병행 라인 (지원 종료)
   - `v26.11.3.0`~`v26.11.3.4`: 플러그인 비의존 리버스 프록시 전환 라인 (`26.11` 대상, 이전 월간 버전대)
   - `v26.12.0.0+`: SonarQube `26.12` 대상 활성 지원 라인
+
+## 소급 전환 릴리즈의 소스·매니페스트 버전 경계
+
+`v26.11.0.0`~`v26.11.3.4` 9개 릴리즈는 공개 Git 커밋 이력과 기빌드 배포 바이너리의 바이트 무결성을 그대로 보존(커밋 재작성·재빌드 미수행)하면서 Git 태그명, GitHub Release 자산 외부 파일명, `SHA256SUMS.txt` 항목명만 4자리 체계로 소급 전환된 릴리즈입니다. 이에 따라 해당 9개 태그 커밋의 `build.gradle.kts` `version`과 배포 JAR 내부 `META-INF/MANIFEST.MF`의 `Implementation-Version`은 당시 빌드 버전(`1.0.0`~`2.0.4`)을 유지하며, `v26.12.0.0`부터 Git 태그·소스 `version`·JAR 파일명·`MANIFEST.MF`(`Implementation-Version`)가 모두 동일하게 일치합니다.
+
+| 공식 Git 태그 | 배포 JAR 외부 파일명 | 태그 커밋 `build.gradle.kts` `version` 및 JAR `Implementation-Version` | 비고 |
+| --- | --- | --- | --- |
+| `v26.11.0.0` | `sonarqube-ko-translator-26.11.0.0.jar` | `1.0.0` | 무재작성 소급 리태깅·파일명 전환 |
+| `v26.11.1.0` | `sonarqube-ko-translator-26.11.1.0.jar` | `1.1.0` | 무재작성 소급 리태깅·파일명 전환 |
+| `v26.11.1.1` | `sonarqube-ko-translator-26.11.1.1.jar` | `1.1.1` | 무재작성 소급 리태깅·파일명 전환 |
+| `v26.11.2.0` | `sonarqube-ko-translator-26.11.2.0.jar` | `1.2.0` | 무재작성 소급 리태깅·파일명 전환 |
+| `v26.11.3.0` | `sonarqube-ko-translator-26.11.3.0.jar` | `2.0.0` | 무재작성 소급 리태깅·파일명 전환 |
+| `v26.11.3.1` | `sonarqube-ko-translator-26.11.3.1.jar` | `2.0.1` | 무재작성 소급 리태깅·파일명 전환 |
+| `v26.11.3.2` | `sonarqube-ko-translator-26.11.3.2.jar` | `2.0.2` | 무재작성 소급 리태깅·파일명 전환 |
+| `v26.11.3.3` | `sonarqube-ko-translator-26.11.3.3.jar` | `2.0.3` | 무재작성 소급 리태깅·파일명 전환 |
+| `v26.11.3.4` | `sonarqube-ko-translator-26.11.3.4.jar` | `2.0.4` | 무재작성 소급 리태깅·파일명 전환 |
+| `v26.12.0.0+` | `sonarqube-ko-translator-<SQ_YY>.<SQ_M>.<FEATURE>.<PATCH>.jar` | `<SQ_YY>.<SQ_M>.<FEATURE>.<PATCH>` | 소스·매니페스트·태그·파일명 완전 일치 |
 
 ## 보안 패치 및 지원 범위 연동
 
