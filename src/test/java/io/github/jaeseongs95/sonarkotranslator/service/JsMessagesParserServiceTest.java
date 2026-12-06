@@ -24,6 +24,13 @@ class JsMessagesParserServiceTest {
         assertEquals("42", m1.get("2"));
         assertFalse(m1.containsKey("empty"));
 
+        String templateLiterals = "/*! licenses */\nvar e={about:`About`,about_x:`About {x}`,\"multi.line\":`Line 1\\nLine 2`,concat:`a`+`b`};export{e as t};";
+        Map<String, String> mt = service.parseMessagesBundle(templateLiterals);
+        assertEquals("About", mt.get("about"));
+        assertEquals("About {x}", mt.get("about_x"));
+        assertEquals("Line 1\nLine 2", mt.get("multi.line"));
+        assertEquals("ab", mt.get("concat"));
+
         String withoutSemicolon = "var e={\"k1\":\"v1\"} export{e as default}  ";
         assertEquals("v1", service.parseMessagesBundle(withoutSemicolon).get("k1"));
 
@@ -52,6 +59,7 @@ class JsMessagesParserServiceTest {
         );
         assertFalse(invoked.get());
 
+        assertThrows(IllegalStateException.class, () -> service.parseMessagesBundle("var e={\"k\":`hello ${foo()}`};"));
         assertThrows(IllegalStateException.class, () -> service.parseMessagesBundle("var e={\"k\":foo()};"));
         assertThrows(IllegalStateException.class, () -> service.parseMessagesBundle("var e={m(){return 'x';}};"));
         assertThrows(IllegalStateException.class, () -> service.parseMessagesBundle("var e={[\"dyn\"]:\"v\"};"));

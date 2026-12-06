@@ -51,33 +51,46 @@ public class UiSyncTask implements SyncTask {
 
     @Override
     public void sync(SyncContext ctx) throws Exception {
-        String jsPath = containerBridge.exec("ls /opt/sonarqube/web/js/messages-*.js | head -n 1").trim();
-        Path tmpJs = containerBridge.createWorkTempFile("sq-messages-", ".js");
-        try {
-            containerBridge.copyFromContainer(jsPath, tmpJs);
-            Map<String, String> jsMsgs = jsMessagesParser.parseMessagesBundle(Files.readString(tmpJs, StandardCharsets.UTF_8));
-            Map<String, String> koApi = sonarApiClient.fetchKoMessages();
-            Map<String, String> coreProps = readCorePropertiesFromContainer();
-
-            List<UiSourceRow> rows = new ArrayList<>();
-            jsMsgs.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e -> {
-                String k = e.getKey();
-                String stype = coreProps.containsKey(k) ? "UI_CORE" : "UI_FRONTEND";
-                String cat = k.contains(".") ? k.substring(0, k.indexOf('.')) : k;
-                rows.add(new UiSourceRow(k, stype, cat, e.getValue()));
-            });
-            coreProps.entrySet().stream()
-                    .filter(e -> !jsMsgs.containsKey(e.getKey()))
-                    .sorted(Map.Entry.comparingByKey())
-                    .forEach(e -> {
-                        String k = e.getKey();
-                        String cat = k.contains(".") ? k.substring(0, k.indexOf('.')) : k;
-                        rows.add(new UiSourceRow(k, "UI_CORE", cat, e.getValue()));
-                    });
-            syncStore.upsertRows(rows, "UI", ctx.sonarVersion(), koApi);
-        } finally {
-            Files.deleteIfExists(tmpJs);
+        String jsPathsRaw = containerBridge.exec("ls -1 /opt/sonarqube/web/js/messages-*.js");
+        List<String> jsPaths = jsPathsRaw.lines()
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .sorted()
+                .toList();
+        if (jsPaths.isEmpty()) {
+            throw new IllegalStateException("No SonarQube messages-*.js files found in container");
         }
+
+        Map<String, String> jsMsgs = new LinkedHashMap<>();
+        for (String jsPath : jsPaths) {
+            Path tmpJs = containerBridge.createWorkTempFile("sq-messages-", ".js");
+            try {
+                containerBridge.copyFromContainer(jsPath, tmpJs);
+                jsMsgs.putAll(jsMessagesParser.parseMessagesBundle(Files.readString(tmpJs, StandardCharsets.UTF_8)));
+            } finally {
+                Files.deleteIfExists(tmpJs);
+            }
+        }
+
+        Map<String, String> koApi = sonarApiClient.fetchKoMessages();
+        Map<String, String> coreProps = readCorePropertiesFromContainer();
+
+        List<UiSourceRow> rows = new ArrayList<>();
+        jsMsgs.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e -> {
+            String k = e.getKey();
+            String stype = coreProps.containsKey(k) ? "UI_CORE" : "UI_FRONTEND";
+            String cat = k.contains(".") ? k.substring(0, k.indexOf('.')) : k;
+            rows.add(new UiSourceRow(k, stype, cat, e.getValue()));
+        });
+        coreProps.entrySet().stream()
+                .filter(e -> !jsMsgs.containsKey(e.getKey()))
+                .sorted(Map.Entry.comparingByKey())
+                .forEach(e -> {
+                    String k = e.getKey();
+                    String cat = k.contains(".") ? k.substring(0, k.indexOf('.')) : k;
+                    rows.add(new UiSourceRow(k, "UI_CORE", cat, e.getValue()));
+                });
+        syncStore.upsertRows(rows, "UI", ctx.sonarVersion(), koApi);
     }
 
     private Map<String, String> readCorePropertiesFromContainer() throws Exception {

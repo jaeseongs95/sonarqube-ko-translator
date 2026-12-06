@@ -15,10 +15,12 @@ import org.mozilla.javascript.ast.AstRoot;
 import org.mozilla.javascript.ast.InfixExpression;
 import org.mozilla.javascript.ast.KeywordLiteral;
 import org.mozilla.javascript.ast.Name;
+import org.mozilla.javascript.ast.NumberLiteral;
 import org.mozilla.javascript.ast.ObjectLiteral;
 import org.mozilla.javascript.ast.ObjectProperty;
-import org.mozilla.javascript.ast.NumberLiteral;
 import org.mozilla.javascript.ast.StringLiteral;
+import org.mozilla.javascript.ast.TemplateCharacters;
+import org.mozilla.javascript.ast.TemplateLiteral;
 import org.mozilla.javascript.ast.VariableDeclaration;
 import org.mozilla.javascript.ast.VariableInitializer;
 import org.springframework.stereotype.Service;
@@ -117,6 +119,20 @@ public class JsMessagesParserService {
     private static String extractStaticStringValue(AstNode valueNode) {
         if (valueNode instanceof StringLiteral sl) {
             return sl.getValue();
+        }
+        if (valueNode instanceof TemplateLiteral tl) {
+            if (!tl.getSubstitutions().isEmpty()) {
+                throw new IllegalStateException("Unsupported template interpolation in messages bundle");
+            }
+            StringBuilder sb = new StringBuilder();
+            for (AstNode el : tl.getElements()) {
+                if (!(el instanceof TemplateCharacters tc)) {
+                    throw new IllegalStateException("Unsupported template element in messages bundle: "
+                            + el.getClass().getSimpleName());
+                }
+                sb.append(tc.getValue());
+            }
+            return sb.toString();
         }
         if (valueNode instanceof NumberLiteral nl) {
             return nl.getValue();
