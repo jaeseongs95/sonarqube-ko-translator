@@ -8,7 +8,7 @@
 
 - Java 25(Eclipse Temurin 25 LTS 권장)가 설치된 Linux, macOS 또는 Windows 호스트
 - 데이터베이스를 생성할 수 있는 PostgreSQL 15 이상
-- `http://127.0.0.1:9001`에서 실행 중이며 한국어 플러그인 JAR가 제거된 SonarQube Community Build `26.11.0`
+- `http://127.0.0.1:9001`에서 실행 중이며 한국어 플러그인 JAR가 제거된 SonarQube Community Build `26.12.0`
 - GitHub CLI(`gh`) 및 `curl`
 
 ## 1단계: 작업 디렉터리 생성 및 릴리즈 다운로드
@@ -57,7 +57,7 @@ java -Xmx512m -jar /opt/sonarqube-l10n/sonarqube-ko-translator.jar import-seed -
 기대 출력:
 
 ```text
-IMPORTED_SEED ui=9392 rules=30840 issueTemplates=2935
+IMPORTED_SEED ui=9660 rules=30942 issueTemplates=2944
 ```
 
 ## 4단계: 리버스 프록시 기동
@@ -72,7 +72,7 @@ java -Xmx256m -Xms128m -jar /opt/sonarqube-l10n/sonarqube-ko-translator.jar
 정상 기동 로그에는 다음 캐시 적재 메시지가 출력됩니다.
 
 ```text
-Loaded l10n cache: ruleNames=11895, ruleSections=18945, dashboards=17, uiMessages=9375, issueMessages=0, issueTemplateRules=1835
+Loaded l10n cache: ruleNames=11915, ruleSections=19027, dashboards=17, uiMessages=9643, issueMessages=0, issueTemplateRules=1840
 ```
 
 ## 5단계: 헬스체크 및 한국어 응답 검증

@@ -39,12 +39,12 @@
 ```json
 {
   "reloaded": true,
-  "ruleNames": 11895,
-  "ruleSections": 18945,
+  "ruleNames": 11915,
+  "ruleSections": 19027,
   "dashboards": 17,
-  "uiMessages": 9375,
+  "uiMessages": 9643,
   "issueMessages": 0,
-  "issueTemplates": 1835
+  "issueTemplates": 1840
 }
 ```
 

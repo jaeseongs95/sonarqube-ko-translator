@@ -63,13 +63,13 @@ java [jvm-options] -jar sonarqube-ko-translator.jar [command] [--flag value ...]
 표준 출력 예시:
 
 ```text
-SonarQube version: 26.11.0.134175
-[SYNC RULES] inserted=0 updated=0 unchanged=30840 deprecated=0
+SonarQube version: 26.12.0.136340
+[SYNC RULES] inserted=0 updated=0 unchanged=30942 deprecated=0
 IMPORTED_UI count=320
 EXTRACTED_SEGMENTS total=120 title=10 body=95 comment=15 uniqueHashes=40 fileSize=8192
-RECONSTRUCTED hashes=40 status=[TRANSLATED=30840]
+RECONSTRUCTED hashes=40 status=[TRANSLATED=30942]
 EXTRACTED_ISSUES total=15 exact=5 templates=10 fileSize=2048
 IMPORTED_ISSUES exact=5 templates=10
-EXPORTED ui=9392 (816352B) rules=30840 (7695432B) issueTemplates=2935 (333475B)
-IMPORTED_SEED ui=9392 rules=30840 issueTemplates=2935
+EXPORTED ui=9660 (846033B) rules=30942 (7747026B) issueTemplates=2944 (334982B)
+IMPORTED_SEED ui=9660 rules=30942 issueTemplates=2944
 ```

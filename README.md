@@ -48,13 +48,13 @@ flowchart LR
 
 ## 번역 범위
 
-기준 버전: SonarQube Community Build `26.11.0.134175`
+기준 버전: SonarQube Community Build `26.12.0.136340`
 
 | 구분 | 항목 수 | 치환 대상 엔드포인트 |
 | --- | ---: | --- |
-| UI 핵심·프론트엔드·설정·내장 대시보드 | `9,392건` (`UI_CORE` 5,091, `UI_FRONTEND` 3,890, `SETTING` 394, `DASHBOARD` 17) | `/api/l10n/index`, `/api/v2/dashboards/**` |
-| 전체 21개 언어 코딩 규칙 (제목·HTML 설명·코드 주석) | `30,840건` (`11,895개` 규칙) | `/api/rules/show`, `/api/rules/search`, `/api/hotspots/show`, `/api/hotspots/search` |
-| 이슈·보안 핫스팟·분석 경고 템플릿 사전 | `2,935건` (`1,834개` 규칙 2,777건 + CE/스캐너 경고 158건) | `/api/issues/search`, `/api/issues/list`, `/api/hotspots/show`, `/api/hotspots/search`, `/api/ce/analysis_status`, `/api/ce/task`, `/api/ce/component`, `/api/ce/activity` |
+| UI 핵심·프론트엔드·설정·내장 대시보드 | `9,660건` (`UI_CORE` 5,092, `UI_FRONTEND` 4,153, `SETTING` 398, `DASHBOARD` 17) | `/api/l10n/index`, `/api/v2/dashboards/**` |
+| 전체 21개 언어 코딩 규칙 (제목·HTML 설명·코드 주석) | `30,942건` (`11,915개` 규칙) | `/api/rules/show`, `/api/rules/search`, `/api/hotspots/show`, `/api/hotspots/search` |
+| 이슈·보안 핫스팟·분석 경고 템플릿 사전 | `2,944건` (`1,839개` 규칙 2,786건 + CE/스캐너 경고 158건) | `/api/issues/search`, `/api/issues/list`, `/api/hotspots/show`, `/api/hotspots/search`, `/api/ce/analysis_status`, `/api/ce/task`, `/api/ce/component`, `/api/ce/activity` |
 
 > **참고 (`issue.effort` 소요 시간 문자열)**: `5 min`, `10 min` 같은 `effort` 값은 SonarQube 프론트엔드가 영문 단위 정규식(`/[a-zA-Z]+/g`)으로 직접 파싱하므로 단위가 누락되지 않도록 원문을 유지하며, UI 시간 레이블(`work_duration.*`)만 한국어화합니다.
 
@@ -63,7 +63,7 @@ flowchart LR
 - **운영체제**: Linux(`systemd` 사용 권장), macOS 또는 Windows
 - **런타임**: Java 25 (Eclipse Temurin 25 LTS 권장)
 - **데이터베이스**: 전용 `sonar_l10n_ko` 데이터베이스를 갖춘 PostgreSQL (15 이상 / 16 권장; SonarQube DB 읽기 전용 접근은 선택적 `sync` CLI 실행 시에만 필요)
-- **대상 호스트**: SonarQube Community Build `26.11.0` (`26.11.0.134175` 검증, 한국어 로컬라이제이션 플러그인 JAR 미설치 상태)
+- **대상 호스트**: SonarQube Community Build `26.12.0` (`26.12.0.136340` 검증, 한국어 로컬라이제이션 플러그인 JAR 미설치 상태)
 
 ## 설치
 
@@ -112,7 +112,7 @@ java -Xmx512m -jar /opt/sonarqube-l10n/sonarqube-ko-translator.jar import-seed -
 정상 실행 시 출력 예시:
 
 ```text
-IMPORTED_SEED ui=9392 rules=30840 issueTemplates=2935
+IMPORTED_SEED ui=9660 rules=30942 issueTemplates=2944
 ```
 
 3. 리버스 프록시를 직접 실행하거나 `systemd` 서비스 유닛을 등록합니다.

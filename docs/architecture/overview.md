@@ -6,7 +6,7 @@
 
 ## 배경
 
-SonarQube Community Build `26.11.0`은 프론트엔드 UI 번들 조회(`/api/l10n/index`)만 로케일을 인식하고, 코딩 규칙·이슈·보안 핫스팟·Compute Engine 분석 경고는 내부적으로 `Locale.ENGLISH`를 사용합니다. SonarQube 서버 JAR를 직접 패치하거나 언어 플러그인에 의존하면 업그레이드마다 호환성 부담이 발생합니다. `sonarqube-ko-translator`는 업스트림 컨테이너를 수정하지 않고 앞단에서 JSON 응답만 선택적으로 치환합니다.
+SonarQube Community Build `26.12.0`은 프론트엔드 UI 번들 조회(`/api/l10n/index`)만 로케일을 인식하고, 코딩 규칙·이슈·보안 핫스팟·Compute Engine 분석 경고는 내부적으로 `Locale.ENGLISH`를 사용합니다. SonarQube 서버 JAR를 직접 패치하거나 언어 플러그인에 의존하면 업그레이드마다 호환성 부담이 발생합니다. `sonarqube-ko-translator`는 업스트림 컨테이너를 수정하지 않고 앞단에서 JSON 응답만 선택적으로 치환합니다.
 
 ## 구성 요소 개요
 
