@@ -132,7 +132,7 @@ curl -s "http://127.0.0.1:9000/api/l10n/index?locale=ko" | head -c 120
 
 정상 기동 시 헬스체크는 `{"status":"UP"}`을 반환하고, 번들 응답은 `"effectiveLocale":"ko"`로 시작합니다.
 
-> **v1.x에서 업그레이드하는 경우**: SonarQube의 `extensions/plugins/` 디렉터리에 남아 있는 `sonar-l10n-ko-plugin-*.jar`를 삭제한 뒤 SonarQube를 재시작하세요. v2.0부터 프록시 단독으로 UI와 설정 한국어화를 제공합니다.
+> **구 플러그인 병행 라인(`v26.11.0.0`~`v26.11.2.0`)에서 업그레이드하는 경우**: SonarQube의 `extensions/plugins/` 디렉터리에 남아 있는 `sonar-l10n-ko-plugin-*.jar`를 삭제한 뒤 SonarQube를 재시작하세요. `v26.11.3.0`부터 프록시 단독으로 UI와 설정 한국어화를 제공합니다.
 
 ## 보안 모델
 
@@ -152,7 +152,7 @@ curl -s "http://127.0.0.1:9000/api/l10n/index?locale=ko" | head -c 120
 | [시작하기](docs/tutorials/getting-started.md) | 릴리즈 다운로드부터 시드 적재·검증까지 단계별 튜토리얼 |
 | [운영 가이드](docs/guides/operations.md) | `systemd`, Nginx TLS 연동, 캐시 갱신, 백업 및 장애 대응 |
 | [동기화 및 번역 가이드](docs/guides/sync-and-translate.md) | SonarQube 증분 동기화, 세그먼트 추출·재조립, 시드 내보내기 |
-| [마이그레이션 가이드](docs/guides/migration.md) | v1.x 플러그인 환경에서 v2.0+ 플러그인 비의존 구조로 전환 |
+| [마이그레이션 가이드](docs/guides/migration.md) | 구 플러그인 병행 환경에서 플러그인 비의존 구조(`v26.11.3.0+`)로 전환 |
 | [CLI 레퍼런스](docs/reference/cli.md) | 전체 서브커맨드, `sync` 스코프 및 입출력 파일 명세 |
 | [설정 레퍼런스](docs/reference/configuration.md) | 환경변수, Spring 속성 매핑 및 기본 설정 정본 |
 | [API 및 DB 스키마 레퍼런스](docs/reference/api-and-schema.md) | 게이트웨이 라우트, 치환 엔드포인트 및 ANSI SQL 스키마 |

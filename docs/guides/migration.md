@@ -1,14 +1,14 @@
-# 마이그레이션 가이드 (v1.x → v2.0)
+# 마이그레이션 가이드 (플러그인 병행 라인 → 플러그인 비의존 라인)
 
 [문서 목차](../guide.md)
 
-이 가이드는 SonarQube 내부에 `sonar-l10n-ko-plugin-*.jar`를 설치해 사용하던 `v1.x` 배포 환경을 플러그인 비의존 구조의 `v2.0+`(및 이후 `YY.M.FEATURE.PATCH` 릴리즈) 리버스 프록시로 전환하는 절차를 설명합니다. 환경변수 기본값과 CLI 명세는 [설정 레퍼런스](../reference/configuration.md)와 [CLI 레퍼런스](../reference/cli.md)를 참고하세요.
+이 가이드는 SonarQube 내부에 `sonar-l10n-ko-plugin-*.jar`를 설치해 사용하던 구 플러그인 병행 라인(`v26.11.0.0`~`v26.11.2.0`) 배포 환경을 플러그인 비의존 구조(`v26.11.3.0+` / `v26.12.0.0+`) 리버스 프록시로 전환하는 절차를 설명합니다. 환경변수 기본값과 CLI 명세는 [설정 레퍼런스](../reference/configuration.md)와 [CLI 레퍼런스](../reference/cli.md)를 참고하세요.
 
 ## 사전 요구사항
 
-- `/opt/sonarqube-l10n/.env`와 PostgreSQL `sonar_l10n_ko`가 구성된 기존 `v1.x` 운영 환경
+- `/opt/sonarqube-l10n/.env`와 PostgreSQL `sonar_l10n_ko`가 구성된 기존 플러그인 병행 운영 환경
 - SonarQube 컨테이너 내부 플러그인 JAR 삭제 및 컨테이너 재시작 권한
-- 체크섬 검증을 마친 최신 플러그인 비의존 릴리즈(`v2.0+` / `v26.12.0.0+`) JAR 및 시드(`.jsonl.gz`) 파일
+- 체크섬 검증을 마친 최신 플러그인 비의존 릴리즈(`v26.11.3.0+` / `v26.12.0.0+`) JAR 및 시드(`.jsonl.gz`) 파일
 
 ## 마이그레이션 절차
 
@@ -26,7 +26,7 @@ docker exec -u 0 sonarqube rm -f /opt/sonarqube/extensions/plugins/sonar-l10n-ko
 docker restart sonarqube
 ```
 
-3. `/opt/sonarqube-l10n/.env`에서 더 이상 사용하지 않는 v1.x 환경변수(`SONAR_L10N_ORIG_JAR`, `SONAR_L10N_TARGET_JAR`)를 삭제하고, 제거된 `build-jar` 명령을 호출하는 스크립트를 정리합니다.
+3. `/opt/sonarqube-l10n/.env`에서 더 이상 사용하지 않는 구 플러그인 환경변수(`SONAR_L10N_ORIG_JAR`, `SONAR_L10N_TARGET_JAR`)를 삭제하고, 제거된 `build-jar` 명령을 호출하는 스크립트를 정리합니다.
 
 4. 새 버전의 JAR를 배치하고 확장된 `UI_CORE` 번들이 포함된 시드를 `ui_l10n_ko`에 적재합니다.
 
