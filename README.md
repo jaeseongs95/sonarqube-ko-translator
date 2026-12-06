@@ -156,6 +156,7 @@ curl -s "http://127.0.0.1:9000/api/l10n/index?locale=ko" | head -c 120
 | [CLI 레퍼런스](docs/reference/cli.md) | 전체 서브커맨드, `sync` 스코프 및 입출력 파일 명세 |
 | [설정 레퍼런스](docs/reference/configuration.md) | 환경변수, Spring 속성 매핑 및 기본 설정 정본 |
 | [API 및 DB 스키마 레퍼런스](docs/reference/api-and-schema.md) | 게이트웨이 라우트, 치환 엔드포인트 및 ANSI SQL 스키마 |
+| [버전 체계 레퍼런스](docs/reference/versioning.md) | SonarQube 연동형 4자리 릴리즈 형식(`YY.M.FEATURE.PATCH`) 및 증분 규칙 |
 | [아키텍처 및 신뢰 경계](docs/architecture/overview.md) | 파이프라인 설계, 원자적 캐시, 보안 경계 및 ADR 안내 |
 | [.env.example](.env.example) | 런타임 및 `sync` CLI 환경변수 샘플 설정 |
 | [systemd/sonarqube-l10n-proxy.service](systemd/sonarqube-l10n-proxy.service) | 프록시 데몬 구동을 위한 표준 `systemd` 유닛 파일 |

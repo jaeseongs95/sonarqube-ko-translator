@@ -2,13 +2,13 @@
 
 [문서 목차](../guide.md)
 
-이 가이드는 SonarQube 내부에 `sonar-l10n-ko-plugin-*.jar`를 설치해 사용하던 `v1.x` 배포 환경을 플러그인 비의존 구조의 `v2.0+` 리버스 프록시로 전환하는 절차를 설명합니다. 환경변수 기본값과 CLI 명세는 [설정 레퍼런스](../reference/configuration.md)와 [CLI 레퍼런스](../reference/cli.md)를 참고하세요.
+이 가이드는 SonarQube 내부에 `sonar-l10n-ko-plugin-*.jar`를 설치해 사용하던 `v1.x` 배포 환경을 플러그인 비의존 구조의 `v2.0+`(및 이후 `YY.M.FEATURE.PATCH` 릴리즈) 리버스 프록시로 전환하는 절차를 설명합니다. 환경변수 기본값과 CLI 명세는 [설정 레퍼런스](../reference/configuration.md)와 [CLI 레퍼런스](../reference/cli.md)를 참고하세요.
 
 ## 사전 요구사항
 
 - `/opt/sonarqube-l10n/.env`와 PostgreSQL `sonar_l10n_ko`가 구성된 기존 `v1.x` 운영 환경
 - SonarQube 컨테이너 내부 플러그인 JAR 삭제 및 컨테이너 재시작 권한
-- 체크섬 검증을 마친 `v2.x` 릴리즈 JAR 및 시드(`.jsonl.gz`) 파일
+- 체크섬 검증을 마친 최신 플러그인 비의존 릴리즈(`v2.0+` / `v26.12.0.0+`) JAR 및 시드(`.jsonl.gz`) 파일
 
 ## 마이그레이션 절차
 
