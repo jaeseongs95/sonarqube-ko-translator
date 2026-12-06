@@ -56,6 +56,13 @@ public class WarningTemplateExtractor {
     }
 
     public List<IssueTemplateSpec> extractFromJar(Path jarPath) throws Exception {
+        return extractFromJar(jarPath, BoundedJarReader.pluginScanBudget());
+    }
+
+    List<IssueTemplateSpec> extractFromJar(
+            Path jarPath,
+            BoundedJarReader.DecompressionBudget budget
+    ) throws Exception {
         Map<String, IssueTemplateSpec> dedup = new LinkedHashMap<>();
         JarClassScanner.scanClassEntries(
                 jarPath,
@@ -64,7 +71,8 @@ public class WarningTemplateExtractor {
                     for (IssueTemplateSpec spec : extractFromClassBytes(classBytes)) {
                         dedup.putIfAbsent(spec.srcTemplate(), spec);
                     }
-                }
+                },
+                budget
         );
         return new ArrayList<>(dedup.values());
     }

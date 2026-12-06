@@ -387,7 +387,7 @@ class H2AnsiSqlServicesTest {
                 }
 
                 @Override
-                public void copyFromContainer(String containerPath, Path dest) throws IOException {
+                public void copyFromContainer(String containerPath, Path dest, long maxBytes) throws IOException {
                     Path src = containerPath.contains("messages-") ? mockJs
                             : containerPath.contains("sonar-java-plugin") ? mockJavaPluginJar : mockAppJar;
                     Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
@@ -515,23 +515,66 @@ class H2AnsiSqlServicesTest {
             assertThrows(IllegalArgumentException.class, realBridge::resolveDockerBin);
 
             boolean isWindows = System.getProperty("os.name", "").toLowerCase().contains("win");
+            Path sampleTar = tempDir.resolve("sample-single.tar").toAbsolutePath();
+            Files.write(sampleTar, buildMinimalSingleFileTar("a", "tar-ok".getBytes(StandardCharsets.UTF_8)));
             Path okDocker = tempDir.resolve(isWindows ? "fake-docker-ok.cmd" : "fake-docker-ok.sh").toAbsolutePath();
             Path failDocker = tempDir.resolve(isWindows ? "fake-docker-fail.cmd" : "fake-docker-fail.sh").toAbsolutePath();
-            Files.writeString(okDocker, isWindows ? "@echo docker-ok\r\n" : "#!/bin/sh\necho docker-ok\n");
-            Files.writeString(failDocker, isWindows ? "@echo docker-fail\r\n@exit /b 1\r\n" : "#!/bin/sh\necho docker-fail\nexit 1\n");
+            Files.writeString(okDocker, isWindows
+                    ? "@if \"%1\"==\"cp\" (powershell -NoProfile -Command \"[Console]::OpenStandardOutput().Write([IO.File]::ReadAllBytes('" + sampleTar + "'),0," + Files.size(sampleTar) + ")\") else (@echo docker-ok)\r\n"
+                    : "#!/bin/sh\nif [ \"$1\" = \"cp\" ]; then cat '" + sampleTar + "'; else echo docker-ok; fi\n");
+            Files.writeString(failDocker, isWindows ? "@echo docker-fail 1>&2\r\n@exit /b 1\r\n" : "#!/bin/sh\necho docker-fail >&2\nexit 1\n");
             if (!isWindows) {
                 okDocker.toFile().setExecutable(true);
                 failDocker.toFile().setExecutable(true);
             }
             syncProps.setDockerBin(okDocker.toString());
             assertTrue(realBridge.exec("echo hi").contains("docker-ok"));
-            realBridge.copyFromContainer("/a", tempDir.resolve("b"));
+            Path copiedInWork = workDir.resolve("copied-b.txt");
+            realBridge.copyFromContainer("/a", copiedInWork);
+            assertEquals("tar-ok", Files.readString(copiedInWork, StandardCharsets.UTF_8));
 
             syncProps.setDockerBin(failDocker.toString());
             assertThrows(IllegalStateException.class, () -> realBridge.exec("echo hi"));
-            assertThrows(IllegalStateException.class, () -> realBridge.copyFromContainer("/a", tempDir.resolve("b")));
+            assertThrows(IllegalStateException.class, () -> realBridge.copyFromContainer("/a", workDir.resolve("copied-fail.txt")));
         } finally {
             apiServer.stop(0);
         }
+    }
+
+    private static byte[] buildMinimalSingleFileTar(String name, byte[] payload) {
+        int paddedPayload = ((payload.length + 511) / 512) * 512;
+        byte[] tar = new byte[512 + paddedPayload + 1024];
+        byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
+        System.arraycopy(nameBytes, 0, tar, 0, Math.min(nameBytes.length, 100));
+        writeOctalField(tar, 100, 8, 0644);
+        writeOctalField(tar, 108, 8, 0);
+        writeOctalField(tar, 116, 8, 0);
+        writeOctalField(tar, 124, 12, payload.length);
+        writeOctalField(tar, 136, 12, 0);
+        for (int i = 148; i < 156; i++) {
+            tar[i] = (byte) ' ';
+        }
+        tar[156] = (byte) '0';
+        byte[] magic = "ustar\00000".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(magic, 0, tar, 257, magic.length);
+        long sum = 0;
+        for (int i = 0; i < 512; i++) {
+            sum += (tar[i] & 0xFF);
+        }
+        writeOctalField(tar, 148, 7, sum);
+        tar[155] = (byte) ' ';
+        System.arraycopy(payload, 0, tar, 512, payload.length);
+        return tar;
+    }
+
+    private static void writeOctalField(byte[] buf, int offset, int len, long value) {
+        String oct = Long.toOctalString(value);
+        int pad = len - 1 - oct.length();
+        for (int i = 0; i < pad; i++) {
+            buf[offset + i] = (byte) '0';
+        }
+        byte[] digits = oct.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(digits, 0, buf, offset + Math.max(0, pad), digits.length);
+        buf[offset + len - 1] = 0;
     }
 }

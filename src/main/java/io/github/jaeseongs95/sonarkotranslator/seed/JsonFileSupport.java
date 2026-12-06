@@ -1,8 +1,8 @@
 package io.github.jaeseongs95.sonarkotranslator.seed;
 
+import io.github.jaeseongs95.sonarkotranslator.service.BoundedByteStreams;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
-import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -23,7 +23,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 public final class JsonFileSupport {
 
-    static final long DEFAULT_MAX_JSON_BYTES = 64L * 1024 * 1024;
+    public static final long DEFAULT_MAX_JSON_BYTES = 64L * 1024 * 1024;
     static final long DEFAULT_MAX_JSONL_BYTES = 256L * 1024 * 1024;
     static final int DEFAULT_MAX_LINE_CHARS = 2 * 1024 * 1024;
 
@@ -35,15 +35,20 @@ public final class JsonFileSupport {
     }
 
     static JsonNode readJsonAny(ObjectMapper mapper, Path path, long maxBytes) throws Exception {
+        if (maxBytes < 0) {
+            throw new IllegalArgumentException("maxBytes must be non-negative: " + maxBytes);
+        }
         if (path.getFileName().toString().endsWith(".gz")) {
-            try (InputStream gis = new BoundedInputStream(new GZIPInputStream(Files.newInputStream(path)), maxBytes)) {
-                return mapper.readTree(gis.readAllBytes());
+            try (InputStream gis = new GZIPInputStream(Files.newInputStream(path))) {
+                return mapper.readTree(BoundedByteStreams.readAllBounded(gis, maxBytes, "Decompressed stream"));
             }
         }
         if (Files.size(path) > maxBytes) {
             throw new IOException("JSON file exceeds maximum allowed bytes: " + maxBytes);
         }
-        return mapper.readTree(Files.readAllBytes(path));
+        try (InputStream fis = Files.newInputStream(path)) {
+            return mapper.readTree(BoundedByteStreams.readAllBounded(fis, maxBytes, "JSON file"));
+        }
     }
 
     public static ObjectNode rowToObjectNode(ObjectMapper mapper, ResultSet rs, List<String> columns) throws SQLException {
@@ -91,7 +96,10 @@ public final class JsonFileSupport {
         }
         int count = 0;
         try (Reader reader = new BufferedReader(new InputStreamReader(
-                new BoundedInputStream(new GZIPInputStream(Files.newInputStream(inFile)), maxTotalBytes),
+                BoundedByteStreams.limit(
+                        new GZIPInputStream(Files.newInputStream(inFile)),
+                        maxTotalBytes,
+                        "Decompressed stream"),
                 StandardCharsets.UTF_8))) {
             String line;
             while ((line = readBoundedLine(reader, maxLineChars)) != null) {
@@ -123,41 +131,5 @@ public final class JsonFileSupport {
             sb.append((char) ch);
         }
         return sawChar ? sb.toString() : null;
-    }
-
-    static final class BoundedInputStream extends FilterInputStream {
-
-        private final long maxBytes;
-        private long totalRead;
-
-        BoundedInputStream(InputStream in, long maxBytes) {
-            super(in);
-            this.maxBytes = maxBytes;
-        }
-
-        @Override
-        public int read() throws IOException {
-            int b = super.read();
-            if (b != -1) {
-                advance(1);
-            }
-            return b;
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            int n = super.read(b, off, len);
-            if (n > 0) {
-                advance(n);
-            }
-            return n;
-        }
-
-        private void advance(long count) throws IOException {
-            totalRead += count;
-            if (totalRead > maxBytes) {
-                throw new IOException("Decompressed stream exceeds maximum allowed bytes: " + maxBytes);
-            }
-        }
     }
 }

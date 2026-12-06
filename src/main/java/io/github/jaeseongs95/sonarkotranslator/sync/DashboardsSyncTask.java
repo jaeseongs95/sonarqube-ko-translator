@@ -1,13 +1,15 @@
 package io.github.jaeseongs95.sonarkotranslator.sync;
 
-import java.io.InputStream;
+import io.github.jaeseongs95.sonarkotranslator.sync.BoundedJarReader.DecompressionBudget;
+import io.github.jaeseongs95.sonarkotranslator.sync.BoundedJarReader.JarSession;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -18,11 +20,23 @@ public class DashboardsSyncTask implements SyncTask {
     private final ContainerBridge containerBridge;
     private final ObjectMapper objectMapper;
     private final UiSyncStore syncStore;
+    private final Supplier<DecompressionBudget> budgetSupplier;
 
+    @Autowired
     public DashboardsSyncTask(ContainerBridge containerBridge, ObjectMapper objectMapper, UiSyncStore syncStore) {
+        this(containerBridge, objectMapper, syncStore, BoundedJarReader::appJarBudget);
+    }
+
+    DashboardsSyncTask(
+            ContainerBridge containerBridge,
+            ObjectMapper objectMapper,
+            UiSyncStore syncStore,
+            Supplier<DecompressionBudget> budgetSupplier
+    ) {
         this.containerBridge = containerBridge;
         this.objectMapper = objectMapper;
         this.syncStore = syncStore;
+        this.budgetSupplier = budgetSupplier;
     }
 
     @Override
@@ -39,20 +53,20 @@ public class DashboardsSyncTask implements SyncTask {
     public void sync(SyncContext ctx) throws Exception {
         String appJar = containerBridge.exec("ls /opt/sonarqube/lib/sonar-application-*.jar | head -n 1").trim();
         Path tmpJar = containerBridge.createWorkTempFile("sq-dash-", ".jar");
+        DecompressionBudget budget = budgetSupplier.get();
         List<UiSourceRow> rows = new ArrayList<>();
         try {
-            containerBridge.copyFromContainer(appJar, tmpJar);
-            try (JarFile jf = new JarFile(tmpJar.toFile())) {
-                var entries = jf.entries();
+            containerBridge.copyFromContainer(appJar, tmpJar, budget.maxJarFileBytes());
+            try (JarSession session = budget.openVerifiedJar(tmpJar)) {
+                var entries = session.jarFile().entries();
                 while (entries.hasMoreElements()) {
                     JarEntry je = entries.nextElement();
                     String name = je.getName();
                     if (!name.startsWith("dashboards/builtins/") || !name.endsWith(".json") || name.endsWith("manifest.json")) {
                         continue;
                     }
-                    try (InputStream is = jf.getInputStream(je)) {
-                        collectDashboardRows(objectMapper.readTree(is.readAllBytes()), rows);
-                    }
+                    byte[] entryBytes = session.readEntryBytes(je);
+                    collectDashboardRows(objectMapper.readTree(entryBytes), rows);
                 }
             }
         } finally {

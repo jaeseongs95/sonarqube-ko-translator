@@ -115,4 +115,21 @@ class SettingsSyncTaskTest {
                 .hasMessageContaining("exceeds maximum allowed bytes");
         assertThat(store.calls).isEmpty();
     }
+
+    @Test
+    void rejectsOversizedPlainSettingsJsonOver64MiB(@TempDir Path tempDir) throws Exception {
+        Path oversizedPlain = tempDir.resolve("oversized-settings.json");
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(oversizedPlain.toFile(), "rw")) {
+            raf.writeBytes("[");
+            raf.setLength(io.github.jaeseongs95.sonarkotranslator.seed.JsonFileSupport.DEFAULT_MAX_JSON_BYTES + 1L);
+        }
+
+        RecordingUiSyncStore store = new RecordingUiSyncStore();
+        SettingsSyncTask task = new SettingsSyncTask(STUB_API, MAPPER, store);
+
+        assertThatThrownBy(() -> task.sync(new SyncContext("26.12", oversizedPlain.toString())))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("exceeds maximum allowed bytes");
+        assertThat(store.calls).isEmpty();
+    }
 }

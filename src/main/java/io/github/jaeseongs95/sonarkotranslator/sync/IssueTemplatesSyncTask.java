@@ -29,12 +29,12 @@ public class IssueTemplatesSyncTask extends AbstractTemplateSyncTask {
                 "SELECT rule_key, template_sha256, status FROM issue_msg_template_ko WHERE rule_key <> ?",
                 AnalysisWarningsPayloadTransformer.WARNING_RULE_KEY,
                 sourceMap,
-                (localJar, fileName, out) -> {
+                (localJar, fileName, budget, out) -> {
                     String repoKey = extractor.inferRepositoryFromJarName(fileName);
                     if (repoKey == null) {
                         return;
                     }
-                    for (IssueTemplateSpec spec : extractor.extractFromJar(localJar, repoKey)) {
+                    for (IssueTemplateSpec spec : extractor.extractFromJar(localJar, repoKey, budget)) {
                         IssueTemplateTableCallbacks.putSpec(out, spec);
                     }
                 }

@@ -49,11 +49,13 @@ abstract class AbstractTemplateSyncTask implements SyncTask {
         IssueTemplateTableCallbacks.syncFromContainerJars(
                 containerBridge,
                 diffExecutor,
-                scopeLabel,
-                sonarVersion,
-                jarListCommand,
-                existingQuery,
-                existingParam,
+                new IssueTemplateTableCallbacks.TemplateJarSyncSpec(
+                        scopeLabel,
+                        sonarVersion,
+                        jarListCommand,
+                        existingQuery,
+                        existingParam
+                ),
                 sourceMap,
                 scanner
         );

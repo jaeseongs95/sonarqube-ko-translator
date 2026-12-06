@@ -78,6 +78,14 @@ public class AnalyzerTemplateExtractor {
     }
 
     public List<IssueTemplateSpec> extractFromJar(Path jarPath, String repoKey) throws Exception {
+        return extractFromJar(jarPath, repoKey, BoundedJarReader.pluginScanBudget());
+    }
+
+    List<IssueTemplateSpec> extractFromJar(
+            Path jarPath,
+            String repoKey,
+            BoundedJarReader.DecompressionBudget budget
+    ) throws Exception {
         Map<String, IssueTemplateSpec> dedup = new LinkedHashMap<>();
         JarClassScanner.scanClassEntries(
                 jarPath,
@@ -90,7 +98,8 @@ public class AnalyzerTemplateExtractor {
                     for (IssueTemplateSpec spec : extractFromClassBytes(classBytes, resolvedRepo)) {
                         dedup.putIfAbsent(spec.ruleKey() + "\0" + spec.srcTemplate(), spec);
                     }
-                }
+                },
+                budget
         );
         return new ArrayList<>(dedup.values());
     }

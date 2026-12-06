@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.sonarkotranslator.sync;
 
 import io.github.jaeseongs95.sonarkotranslator.service.HashUtils;
+import io.github.jaeseongs95.sonarkotranslator.sync.BoundedJarReader.DecompressionBudget;
 import io.github.jaeseongs95.sonarkotranslator.sync.IncrementalDiffExecutor.DiffCallbacks;
 import io.github.jaeseongs95.sonarkotranslator.sync.IncrementalDiffExecutor.ExistingState;
 import java.nio.file.Files;
@@ -15,7 +16,12 @@ final class IssueTemplateTableCallbacks {
 
     @FunctionalInterface
     interface JarTemplateScanner {
-        void scan(Path localJar, String remoteFileName, Map<String, IssueTemplateSpec> out) throws Exception;
+        void scan(
+                Path localJar,
+                String remoteFileName,
+                DecompressionBudget budget,
+                Map<String, IssueTemplateSpec> out
+        ) throws Exception;
     }
 
     private IssueTemplateTableCallbacks() {
@@ -26,18 +32,41 @@ final class IssueTemplateTableCallbacks {
         sourceMap.putIfAbsent(pk, spec);
     }
 
-    static void syncFromContainerJars(
-            ContainerBridge containerBridge,
-            IncrementalDiffExecutor diffExecutor,
+    record TemplateJarSyncSpec(
             String scopeLabel,
             String sonarVersion,
             String jarListCommand,
             String existingQuery,
-            String existingParam,
+            String existingParam
+    ) {
+    }
+
+    static void syncFromContainerJars(
+            ContainerBridge containerBridge,
+            IncrementalDiffExecutor diffExecutor,
+            TemplateJarSyncSpec syncSpec,
             Map<String, IssueTemplateSpec> sourceMap,
             JarTemplateScanner scanner
     ) throws Exception {
-        String jarListing = containerBridge.exec(jarListCommand).trim();
+        syncFromContainerJars(
+                containerBridge,
+                diffExecutor,
+                syncSpec,
+                sourceMap,
+                BoundedJarReader.pluginScanBudget(),
+                scanner
+        );
+    }
+
+    static void syncFromContainerJars(
+            ContainerBridge containerBridge,
+            IncrementalDiffExecutor diffExecutor,
+            TemplateJarSyncSpec syncSpec,
+            Map<String, IssueTemplateSpec> sourceMap,
+            DecompressionBudget budget,
+            JarTemplateScanner scanner
+    ) throws Exception {
+        String jarListing = containerBridge.exec(syncSpec.jarListCommand()).trim();
         for (String line : jarListing.split("\\R")) {
             String remoteJar = line.trim();
             if (remoteJar.isEmpty()) {
@@ -46,27 +75,27 @@ final class IssueTemplateTableCallbacks {
             String fileName = Path.of(remoteJar).getFileName().toString();
             Path tmpJar = containerBridge.createWorkTempFile("sq-tpl-", ".jar");
             try {
-                containerBridge.copyFromContainer(remoteJar, tmpJar);
-                scanner.scan(tmpJar, fileName, sourceMap);
+                containerBridge.copyFromContainer(remoteJar, tmpJar, budget.maxJarFileBytes());
+                scanner.scan(tmpJar, fileName, budget, sourceMap);
             } finally {
                 Files.deleteIfExists(tmpJar);
             }
         }
 
         Map<String, ExistingState> existing = diffExecutor.loadExisting(
-                existingQuery,
+                syncSpec.existingQuery(),
                 "template_sha256",
                 List.of("rule_key", "template_sha256"),
-                existingParam
+                syncSpec.existingParam()
         );
 
         diffExecutor.reconcile(
-                scopeLabel,
-                sonarVersion,
+                syncSpec.scopeLabel(),
+                syncSpec.sonarVersion(),
                 sourceMap,
                 IssueTemplateSpec::srcTemplate,
                 existing,
-                forScope(diffExecutor, sonarVersion)
+                forScope(diffExecutor, syncSpec.sonarVersion())
         );
     }
 
