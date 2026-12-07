@@ -53,7 +53,7 @@ flowchart LR
 | 구분 | 항목 수 | 치환 대상 엔드포인트 |
 | --- | ---: | --- |
 | UI 핵심·프론트엔드·설정·내장 대시보드 | `9,660건` (`UI_CORE` 5,092, `UI_FRONTEND` 4,153, `SETTING` 398, `DASHBOARD` 17) | `/api/l10n/index`, `/api/v2/dashboards/**` |
-| 전체 21개 언어 코딩 규칙 (제목·HTML 설명·코드 주석) | `30,942건` (`11,915개` 규칙) | `/api/rules/show`, `/api/rules/search`, `/api/hotspots/show`, `/api/hotspots/search` |
+| 전체 21개 언어 코딩 규칙 (제목·HTML 설명·코드 주석) | `30,942건` (고유 규칙 `11,917개`, 규칙 제목 `11,915건` · 설명 섹션 `19,027건`) | `/api/rules/show`, `/api/rules/search`, `/api/hotspots/show`, `/api/hotspots/search` |
 | 이슈·보안 핫스팟·분석 경고 템플릿 사전 | `2,944건` (`1,839개` 규칙 2,786건 + CE/스캐너 경고 158건) | `/api/issues/search`, `/api/issues/list`, `/api/hotspots/show`, `/api/hotspots/search`, `/api/ce/analysis_status`, `/api/ce/task`, `/api/ce/component`, `/api/ce/activity` |
 
 > **참고 (`issue.effort` 소요 시간 문자열)**: `5 min`, `10 min` 같은 `effort` 값은 SonarQube 프론트엔드가 영문 단위 정규식(`/[a-zA-Z]+/g`)으로 직접 파싱하므로 단위가 누락되지 않도록 원문을 유지하며, UI 시간 레이블(`work_duration.*`)만 한국어화합니다.
