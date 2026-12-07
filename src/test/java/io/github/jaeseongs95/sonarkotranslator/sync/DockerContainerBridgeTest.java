@@ -10,6 +10,7 @@ import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletionException;
@@ -754,18 +755,31 @@ class DockerContainerBridgeTest {
         }
     }
 
+    public static final class GrandchildSpawner {
+        private GrandchildSpawner() {
+        }
+
+        public static void main(String[] args) throws Exception {
+            Path pidFile = Path.of(args[0]);
+            Process gc = new ProcessBuilder("ping.exe", "-n", "30", "127.0.0.1").start();
+            Path tmp = Path.of(args[0] + ".tmp");
+            Files.writeString(tmp, Long.toString(gc.pid()), StandardCharsets.UTF_8);
+            Files.move(tmp, pidFile, StandardCopyOption.REPLACE_EXISTING);
+            if (args.length > 1 && !args[1].isEmpty()) {
+                System.out.println(args[1]);
+                System.out.flush();
+            }
+            Thread.sleep(8_000L);
+        }
+    }
+
     @Test
     void terminatesDescendantProcessTreeAndReaderOnTimeoutAndOverflow(@TempDir Path tempDir) throws Exception {
-        Path spawnGrandchildPs1 = tempDir.resolve("spawn-grandchild.ps1");
-        Files.writeString(
-                spawnGrandchildPs1,
-                "$gc = Start-Process -FilePath 'ping.exe' -ArgumentList '-n','30','127.0.0.1' -PassThru -WindowStyle Hidden\r\n"
-                        + "$tmp = \"$($args[0]).tmp\"\r\n"
-                        + "[System.IO.File]::WriteAllText($tmp, \"$($gc.Id)\")\r\n"
-                        + "Move-Item -LiteralPath $tmp -Destination $args[0] -Force\r\n"
-                        + "if ($args.Count -gt 1 -and $args[1]) { Write-Output $args[1] }\r\n"
-                        + "Start-Sleep -Seconds 8\r\n"
-        );
+        String javaExe = ProcessHandle.current().info().command().orElse("java");
+        String testClassesCp = Path.of(
+                DockerContainerBridgeTest.class.getProtectionDomain().getCodeSource().getLocation().toURI()
+        ).toAbsolutePath().toString();
+        String spawnerClass = GrandchildSpawner.class.getName();
 
         Path pid1 = tempDir.resolve("desc-timeout.pid");
         Path pid2 = tempDir.resolve("desc-overflow.pid");
@@ -774,7 +788,8 @@ class DockerContainerBridgeTest {
             Path timeoutBin = createStubBin(
                     tempDir,
                     "desc-timeout-docker",
-                    "@powershell -NoProfile -File \"" + spawnGrandchildPs1 + "\" \"" + pid1 + "\"\r\n",
+                    "@\"" + javaExe + "\" -Xms16m -Xmx32m -XX:TieredStopAtLevel=1 -cp \"" + testClassesCp
+                            + "\" " + spawnerClass + " \"" + pid1 + "\"\r\n",
                     "#!/bin/sh\nsleep 8 &\necho $! > '" + pid1 + ".tmp' && mv '" + pid1 + ".tmp' '" + pid1
                             + "'\nwait\n"
             );
@@ -799,7 +814,8 @@ class DockerContainerBridgeTest {
             Path overflowBin = createStubBin(
                     tempDir,
                     "desc-overflow-docker",
-                    "@powershell -NoProfile -File \"" + spawnGrandchildPs1 + "\" \"" + pid2 + "\" \"" + big + "\"\r\n",
+                    "@\"" + javaExe + "\" -Xms16m -Xmx32m -XX:TieredStopAtLevel=1 -cp \"" + testClassesCp
+                            + "\" " + spawnerClass + " \"" + pid2 + "\" \"" + big + "\"\r\n",
                     "#!/bin/sh\nsleep 8 &\necho $! > '" + pid2 + ".tmp' && mv '" + pid2 + ".tmp' '" + pid2
                             + "'\nprintf '%s\\n' '" + big + "'\nwait\n"
             );
