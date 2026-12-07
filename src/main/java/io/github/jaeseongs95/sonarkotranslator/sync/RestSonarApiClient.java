@@ -3,6 +3,7 @@ package io.github.jaeseongs95.sonarkotranslator.sync;
 import io.github.jaeseongs95.sonarkotranslator.config.L10nAppProperties;
 import io.github.jaeseongs95.sonarkotranslator.service.BoundedByteStreams;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.http.HttpClient;
 import java.nio.charset.Charset;
@@ -142,20 +143,20 @@ public class RestSonarApiClient implements SonarApiClient {
             String uri,
             org.springframework.http.client.ClientHttpResponse response,
             AtomicReference<IOException> ceilingViolation
-    ) throws IOException {
-        if (response.getStatusCode().isError()) {
-            throw new IllegalStateException(
-                    "SonarQube API request failed (" + uri + "): HTTP " + response.getStatusCode().value());
-        }
-        long contentLength = response.getHeaders().getContentLength();
-        if (contentLength > maxResponseBytes) {
-            IOException over = new IOException(
-                    "SonarQube API response Content-Length (" + contentLength
-                            + ") exceeds maximum allowed bytes: " + maxResponseBytes);
-            ceilingViolation.set(over);
-            throw new UncheckedIOException(over);
-        }
+    ) {
         try {
+            if (response.getStatusCode().isError()) {
+                throw new IllegalStateException(
+                        "SonarQube API request failed (" + uri + "): HTTP " + response.getStatusCode().value());
+            }
+            long contentLength = response.getHeaders().getContentLength();
+            if (contentLength > maxResponseBytes) {
+                IOException over = new IOException(
+                        "SonarQube API response Content-Length (" + contentLength
+                                + ") exceeds maximum allowed bytes: " + maxResponseBytes);
+                ceilingViolation.set(over);
+                throw new UncheckedIOException(over);
+            }
             byte[] bodyBytes = BoundedByteStreams.readAllBounded(
                     response.getBody(),
                     maxResponseBytes,
@@ -167,6 +168,19 @@ public class RestSonarApiClient implements SonarApiClient {
                 ceilingViolation.set(ex);
             }
             throw new UncheckedIOException(ex);
+        } finally {
+            closeBodyQuietly(response);
+        }
+    }
+
+    private static void closeBodyQuietly(org.springframework.http.client.ClientHttpResponse response) {
+        try {
+            InputStream body = response.getBody();
+            if (body != null) {
+                body.close();
+            }
+        } catch (IOException ignored) {
+            // Best-effort abort so ClientHttpResponse.close() cannot drain an oversized or error body
         }
     }
 

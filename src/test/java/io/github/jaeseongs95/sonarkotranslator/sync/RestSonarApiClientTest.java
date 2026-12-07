@@ -11,7 +11,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
@@ -21,6 +24,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
@@ -172,6 +176,32 @@ class RestSonarApiClientTest {
                 .isInstanceOf(UncheckedIOException.class)
                 .hasMessageContaining("connection reset by peer");
 
+        // closeBodyQuietly tolerates null body and IOException thrown from body.close() without masking primary error
+        ClientHttpRequestFactory nullBodyErrorFactory = stubRequestFactory(
+                HttpStatus.INTERNAL_SERVER_ERROR, overHeaders, null, () -> {});
+        RestSonarApiClient nullBodyClient = new RestSonarApiClient(props, mapper, null, nullBodyErrorFactory, 64);
+        assertThatThrownBy(nullBodyClient::fetchVersion)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HTTP 500");
+
+        InputStream failingCloseBody = new InputStream() {
+            @Override
+            public int read() {
+                return -1;
+            }
+
+            @Override
+            public void close() throws IOException {
+                throw new IOException("close failure");
+            }
+        };
+        ClientHttpRequestFactory closeErrorFactory = stubRequestFactory(
+                HttpStatus.INTERNAL_SERVER_ERROR, overHeaders, failingCloseBody, () -> {});
+        RestSonarApiClient closeErrorClient = new RestSonarApiClient(props, mapper, null, closeErrorFactory, 64);
+        assertThatThrownBy(closeErrorClient::fetchVersion)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HTTP 500");
+
         assertThatThrownBy(() -> new RestSonarApiClient(props, mapper, null, (ClientHttpRequestFactory) null, 64))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> RestSonarApiClient.createTimeoutRequestFactory(null, Duration.ofSeconds(1)))
@@ -272,6 +302,226 @@ class RestSonarApiClientTest {
         }
     }
 
+    @Test
+    void abortsRejectedOversizedAndErrorResponsesImmediatelyWithoutDrainingBody() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectProvider<RestClient.Builder> emptyProvider =
+                new DefaultListableBeanFactory().getBeanProvider(RestClient.Builder.class);
+        long hundredMiB = 100L * 1024 * 1024;
+        long maxAllowedDrainBytes = 10L * 1024 * 1024;
+
+        // 1) Content-Length 100 MiB stream: must abort connection promptly without draining 100 MiB
+        RawResponseOutcome clStream = executeAgainstRawLoopbackServer(
+                mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                (out, bytesSent, release) -> {
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                            + hundredMiB + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    streamPadding(out, hundredMiB, bytesSent);
+                },
+                RestSonarApiClient::fetchVersion
+        );
+        assertThat(clStream.thrown()).isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("Content-Length")
+                .hasMessageContaining("exceeds maximum allowed bytes");
+        assertThat(clStream.bytesSent())
+                .as("Rejected oversized Content-Length response must not be drained to EOF")
+                .isLessThan(maxAllowedDrainBytes);
+        assertThat(clStream.elapsedMs()).isLessThan(2_000L);
+
+        // 2) Content-Length 512 MiB stalled after headers: must return immediately rather than waiting for readTimeout
+        RawResponseOutcome clStalled = executeAgainstRawLoopbackServer(
+                mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                (out, bytesSent, release) -> {
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                            + (512L * 1024 * 1024) + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    release.await(4, TimeUnit.SECONDS);
+                },
+                RestSonarApiClient::fetchKoMessages
+        );
+        assertThat(clStalled.thrown()).isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("Content-Length")
+                .hasMessageContaining("exceeds maximum allowed bytes");
+        assertThat(clStalled.elapsedMs())
+                .as("Rejected oversized Content-Length must abort immediately without blocking on stalled body")
+                .isLessThan(1_500L);
+
+        // 3) Chunked 100 MiB stream: must abort promptly after exceeding 1024 bytes without draining 100 MiB
+        RawResponseOutcome chunkedStream = executeAgainstRawLoopbackServer(
+                mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                (out, bytesSent, release) -> {
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n"
+                            + "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    streamChunkedPadding(out, hundredMiB, bytesSent);
+                },
+                RestSonarApiClient::fetchKoMessages
+        );
+        assertThat(chunkedStream.thrown()).isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("exceeds maximum allowed bytes");
+        assertThat(chunkedStream.bytesSent())
+                .as("Rejected oversized chunked response must not be drained to EOF")
+                .isLessThan(maxAllowedDrainBytes);
+        assertThat(chunkedStream.elapsedMs()).isLessThan(2_000L);
+
+        // 4) Slow/stalled chunked stream after first 2 KiB chunk: must abort immediately instead of waiting for readTimeout
+        RawResponseOutcome chunkedStalled = executeAgainstRawLoopbackServer(
+                mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                (out, bytesSent, release) -> {
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n"
+                            + "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    byte[] chunk = ("{\"version\":\"" + "x".repeat(2030) + "\"}").getBytes(StandardCharsets.US_ASCII);
+                    out.write((Integer.toHexString(chunk.length) + "\r\n").getBytes(StandardCharsets.US_ASCII));
+                    out.write(chunk);
+                    out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    bytesSent.addAndGet(chunk.length);
+                    release.await(4, TimeUnit.SECONDS);
+                },
+                RestSonarApiClient::fetchVersion
+        );
+        assertThat(chunkedStalled.thrown()).isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("exceeds maximum allowed bytes");
+        assertThat(chunkedStalled.elapsedMs())
+                .as("Rejected chunked response must abort immediately without blocking on stalled follow-up chunks")
+                .isLessThan(1_500L);
+
+        // 5) HTTP 500 + 100 MiB error body: must abort without draining 100 MiB
+        RawResponseOutcome http500Stream = executeAgainstRawLoopbackServer(
+                mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                (out, bytesSent, release) -> {
+                    out.write(("HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: "
+                            + hundredMiB + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    streamPadding(out, hundredMiB, bytesSent);
+                },
+                RestSonarApiClient::fetchVersion
+        );
+        assertThat(http500Stream.thrown()).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HTTP 500");
+        assertThat(http500Stream.bytesSent())
+                .as("Rejected HTTP 500 error body must not be drained to EOF")
+                .isLessThan(maxAllowedDrainBytes);
+        assertThat(http500Stream.elapsedMs()).isLessThan(2_000L);
+
+        // 6) HTTP 500 stalled after headers: must abort immediately without waiting for readTimeout
+        RawResponseOutcome http500Stalled = executeAgainstRawLoopbackServer(
+                mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                (out, bytesSent, release) -> {
+                    out.write(("HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: "
+                            + hundredMiB + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    release.await(4, TimeUnit.SECONDS);
+                },
+                RestSonarApiClient::fetchVersion
+        );
+        assertThat(http500Stalled.thrown()).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HTTP 500");
+        assertThat(http500Stalled.elapsedMs())
+                .as("Rejected HTTP 500 must abort immediately without blocking on stalled error body")
+                .isLessThan(1_500L);
+    }
+
+    @FunctionalInterface
+    private interface RawServerWriter {
+        void respond(OutputStream out, AtomicLong bytesSent, CountDownLatch release) throws Exception;
+    }
+
+    private record RawResponseOutcome(Throwable thrown, long bytesSent, long elapsedMs) {
+    }
+
+    private static RawResponseOutcome executeAgainstRawLoopbackServer(
+            ObjectMapper mapper,
+            ObjectProvider<RestClient.Builder> builderProvider,
+            int maxResponseBytes,
+            Duration readTimeout,
+            RawServerWriter serverWriter,
+            java.util.function.Consumer<RestSonarApiClient> invocation
+    ) throws Exception {
+        AtomicLong bytesSent = new AtomicLong();
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch handlerDone = new CountDownLatch(1);
+        try (ServerSocket serverSocket = new ServerSocket(0, 8, InetAddress.getLoopbackAddress())) {
+            Thread serverThread = Thread.ofPlatform().daemon(true).name("raw-sonar-api-test").start(() -> {
+                try (Socket client = serverSocket.accept()) {
+                    InputStream in = client.getInputStream();
+                    byte[] reqBuf = new byte[1024];
+                    int matched = 0;
+                    while (matched < 4) {
+                        int n = in.read(reqBuf);
+                        if (n == -1) {
+                            break;
+                        }
+                        for (int i = 0; i < n; i++) {
+                            byte b = reqBuf[i];
+                            if ((matched == 0 || matched == 2) && b == '\r') {
+                                matched++;
+                            } else if ((matched == 1 || matched == 3) && b == '\n') {
+                                matched++;
+                            } else {
+                                matched = (b == '\r') ? 1 : 0;
+                            }
+                        }
+                    }
+                    serverWriter.respond(client.getOutputStream(), bytesSent, release);
+                } catch (Exception ignored) {
+                    // Expected IOException/SocketException when client aborts rejected response stream
+                } finally {
+                    handlerDone.countDown();
+                }
+            });
+
+            L10nAppProperties props = new L10nAppProperties();
+            props.setApiUrl("http://127.0.0.1:" + serverSocket.getLocalPort());
+            RestSonarApiClient client = new RestSonarApiClient(
+                    props, mapper, builderProvider, maxResponseBytes, Duration.ofSeconds(2), readTimeout);
+
+            long startNs = System.nanoTime();
+            Throwable caught = null;
+            try {
+                invocation.accept(client);
+            } catch (Throwable t) {
+                caught = t;
+            }
+            long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+            release.countDown();
+            assertThat(handlerDone.await(5, TimeUnit.SECONDS))
+                    .as("Raw server handler should terminate after client abort")
+                    .isTrue();
+            serverThread.join(1_000L);
+            return new RawResponseOutcome(caught, bytesSent.get(), elapsedMs);
+        }
+    }
+
+    private static void streamPadding(OutputStream out, long totalBytes, AtomicLong bytesSent) throws IOException {
+        byte[] pad = " ".repeat(64 * 1024).getBytes(StandardCharsets.US_ASCII);
+        long remaining = totalBytes;
+        while (remaining > 0) {
+            int n = (int) Math.min(pad.length, remaining);
+            out.write(pad, 0, n);
+            bytesSent.addAndGet(n);
+            remaining -= n;
+        }
+        out.flush();
+    }
+
+    private static void streamChunkedPadding(OutputStream out, long totalBytes, AtomicLong bytesSent) throws IOException {
+        byte[] pad = " ".repeat(64 * 1024).getBytes(StandardCharsets.US_ASCII);
+        byte[] crlf = "\r\n".getBytes(StandardCharsets.US_ASCII);
+        long remaining = totalBytes;
+        while (remaining > 0) {
+            int n = (int) Math.min(pad.length, remaining);
+            out.write((Integer.toHexString(n) + "\r\n").getBytes(StandardCharsets.US_ASCII));
+            out.write(pad, 0, n);
+            out.write(crlf);
+            bytesSent.addAndGet(n);
+            remaining -= n;
+        }
+        out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+    }
+
     private static ConfigurableApplicationContext bootAppContext(
             WebApplicationType webType,
             String dbName,
@@ -326,6 +576,15 @@ class RestSonarApiClientTest {
             InputStream bodyStream,
             Runnable onClose
     ) {
+        return stubRequestFactory(HttpStatus.OK, responseHeaders, bodyStream, onClose);
+    }
+
+    private static ClientHttpRequestFactory stubRequestFactory(
+            HttpStatus status,
+            HttpHeaders responseHeaders,
+            InputStream bodyStream,
+            Runnable onClose
+    ) {
         return (URI uri, HttpMethod method) -> new AbstractClientHttpRequest() {
             @Override
             public HttpMethod getMethod() {
@@ -347,12 +606,12 @@ class RestSonarApiClientTest {
                 return new ClientHttpResponse() {
                     @Override
                     public HttpStatusCode getStatusCode() {
-                        return HttpStatus.OK;
+                        return status;
                     }
 
                     @Override
                     public String getStatusText() {
-                        return "OK";
+                        return status.getReasonPhrase();
                     }
 
                     @Override
