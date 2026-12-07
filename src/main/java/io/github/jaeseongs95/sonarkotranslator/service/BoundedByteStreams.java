@@ -65,6 +65,7 @@ public final class BoundedByteStreams {
 
     private static final class BoundedInputStream extends FilterInputStream {
 
+        private static final int SKIP_BUFFER_SIZE = 8192;
         private final long maxBytes;
         private final String label;
         private long totalRead;
@@ -96,6 +97,39 @@ public final class BoundedByteStreams {
                 advance(n);
             }
             return n;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            if (n <= 0) {
+                return 0L;
+            }
+            byte[] discard = new byte[(int) Math.min(SKIP_BUFFER_SIZE, n)];
+            long skipped = 0L;
+            while (skipped < n) {
+                int toRead = (int) Math.min(discard.length, n - skipped);
+                int r = read(discard, 0, toRead);
+                if (r == -1) {
+                    break;
+                }
+                skipped += r;
+            }
+            return skipped;
+        }
+
+        @Override
+        public boolean markSupported() {
+            return false;
+        }
+
+        @Override
+        public void mark(int readlimit) {
+            // Mark/reset disabled to preserve monotonic byte-ceiling accounting
+        }
+
+        @Override
+        public void reset() throws IOException {
+            throw new IOException("mark/reset not supported");
         }
 
         private long saturatingRemainingPlusOne() {

@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -37,31 +38,69 @@ public class RestSonarApiClient implements SonarApiClient {
             ObjectMapper objectMapper,
             ObjectProvider<RestClient.Builder> builderProvider
     ) {
-        this(props, objectMapper, builderProvider, DEFAULT_MAX_RESPONSE_BYTES);
+        this(
+                props,
+                objectMapper,
+                builderProvider,
+                DEFAULT_MAX_RESPONSE_BYTES,
+                DEFAULT_CONNECT_TIMEOUT,
+                DEFAULT_READ_TIMEOUT
+        );
     }
 
     RestSonarApiClient(
             L10nAppProperties props,
             ObjectMapper objectMapper,
             ObjectProvider<RestClient.Builder> builderProvider,
+            int maxResponseBytes,
+            Duration connectTimeout,
+            Duration readTimeout
+    ) {
+        this(
+                props,
+                objectMapper,
+                builderProvider,
+                createTimeoutRequestFactory(connectTimeout, readTimeout),
+                maxResponseBytes
+        );
+    }
+
+    RestSonarApiClient(
+            L10nAppProperties props,
+            ObjectMapper objectMapper,
+            ObjectProvider<RestClient.Builder> builderProvider,
+            ClientHttpRequestFactory requestFactory,
             int maxResponseBytes
     ) {
         if (maxResponseBytes <= 0) {
             throw new IllegalArgumentException("maxResponseBytes must be positive: " + maxResponseBytes);
         }
+        if (requestFactory == null) {
+            throw new IllegalArgumentException("requestFactory must not be null");
+        }
         this.objectMapper = objectMapper;
         this.maxResponseBytes = maxResponseBytes;
-        RestClient.Builder builder = builderProvider.getIfAvailable(RestSonarApiClient::defaultRestClientBuilder);
-        this.restClient = builder.baseUrl(props.getApiUrl()).build();
+        RestClient.Builder provided = builderProvider == null ? null : builderProvider.getIfAvailable();
+        RestClient.Builder builder = provided != null ? provided.clone() : RestClient.builder();
+        this.restClient = builder
+                .requestFactory(requestFactory)
+                .baseUrl(props.getApiUrl())
+                .build();
     }
 
-    private static RestClient.Builder defaultRestClientBuilder() {
+    static JdkClientHttpRequestFactory createTimeoutRequestFactory(Duration connectTimeout, Duration readTimeout) {
+        if (connectTimeout == null || connectTimeout.isZero() || connectTimeout.isNegative()) {
+            throw new IllegalArgumentException("connectTimeout must be positive: " + connectTimeout);
+        }
+        if (readTimeout == null || readTimeout.isZero() || readTimeout.isNegative()) {
+            throw new IllegalArgumentException("readTimeout must be positive: " + readTimeout);
+        }
         HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
+                .connectTimeout(connectTimeout)
                 .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
-        factory.setReadTimeout(DEFAULT_READ_TIMEOUT);
-        return RestClient.builder().requestFactory(factory);
+        factory.setReadTimeout(readTimeout);
+        return factory;
     }
 
     @Override

@@ -123,11 +123,47 @@ class JsonFileSupportTest {
             assertThat(bis.read()).isEqualTo(20);
             assertThat(bis.read()).isEqualTo(-1);
         }
-        try (InputStream overflowBis = BoundedByteStreams.limit(new ByteArrayInputStream(new byte[]{10, 20}), 1L, "test")) {
+        try (InputStream overflowBis = BoundedByteStreams.limit(new ByteArrayInputStream(new byte[]{10, 20, 30}), 1L, "test")) {
             assertThat(overflowBis.read()).isEqualTo(10);
             assertThatThrownBy(overflowBis::read)
                     .isInstanceOf(IOException.class)
                     .hasMessageContaining("exceeds maximum allowed bytes");
+            assertThatThrownBy(() -> overflowBis.read(new byte[4], 0, 4))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("exceeds maximum allowed bytes");
+        }
+
+        // BoundedInputStream.skip(long) and mark/reset boundaries
+        try (InputStream skipOverflow = BoundedByteStreams.limit(new ByteArrayInputStream(new byte[100]), 4L, "test")) {
+            assertThat(skipOverflow.skip(0)).isZero();
+            assertThat(skipOverflow.skip(-5)).isZero();
+            assertThat(skipOverflow.markSupported()).isFalse();
+            skipOverflow.mark(16);
+            assertThatThrownBy(skipOverflow::reset).isInstanceOf(IOException.class);
+            assertThatThrownBy(() -> skipOverflow.skip(50))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("exceeds maximum allowed bytes");
+        }
+        try (InputStream skipNBytesOverflow = BoundedByteStreams.limit(new ByteArrayInputStream(new byte[100]), 4L, "test")) {
+            assertThatThrownBy(() -> skipNBytesOverflow.skipNBytes(5))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("exceeds maximum allowed bytes");
+        }
+        try (InputStream skipMixed = BoundedByteStreams.limit(new ByteArrayInputStream(new byte[]{1, 2, 3, 4, 5}), 4L, "test")) {
+            assertThat(skipMixed.skip(2)).isEqualTo(2L);
+            assertThat(skipMixed.read()).isEqualTo(3);
+            assertThat(skipMixed.skip(1)).isEqualTo(1L);
+            assertThatThrownBy(() -> skipMixed.skip(1))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("exceeds maximum allowed bytes");
+        }
+        try (InputStream skipToEofWithinCap = BoundedByteStreams.limit(new ByteArrayInputStream(new byte[]{1, 2, 3}), 4L, "test")) {
+            assertThat(skipToEofWithinCap.skip(50)).isEqualTo(3L);
+            assertThat(skipToEofWithinCap.read()).isEqualTo(-1);
+        }
+        try (InputStream largeSkip = BoundedByteStreams.limit(new ByteArrayInputStream(new byte[20_000]), 20_000L, "test")) {
+            assertThat(largeSkip.skip(10_000)).isEqualTo(10_000L);
+            assertThat(largeSkip.readAllBytes()).hasSize(10_000);
         }
     }
 
