@@ -78,6 +78,27 @@ class H2GatewayRoutesIntegrationTest {
                     os.write(b);
                 }
             });
+            mockUpstream.createContext("/api/rules/search", ex -> {
+                String query = ex.getRequestURI().getRawQuery();
+                if (query != null && query.contains("auth=required")) {
+                    byte[] unauthorized = "{\"errors\":[{\"msg\":\"Authentication is required\"}]}"
+                            .getBytes(StandardCharsets.UTF_8);
+                    ex.getResponseHeaders().set("Content-Type", "application/json");
+                    ex.sendResponseHeaders(401, unauthorized.length);
+                    try (OutputStream os = ex.getResponseBody()) {
+                        os.write(unauthorized);
+                    }
+                    return;
+                }
+                byte[] b = """
+                        {"total":1,"rules":[{"key":"java:S100","name":"Method names","descriptionSections":[{"key":"how_to_fix","content":"<p>English</p>"}]}]}
+                        """.getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().set("Content-Type", "application/json");
+                ex.sendResponseHeaders(200, b.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(b);
+                }
+            });
             mockUpstream.createContext("/api/system/status", ex -> {
                 byte[] b = "{\"status\":\"UP\"}".getBytes(StandardCharsets.UTF_8);
                 ex.getResponseHeaders().set("Content-Type", "application/json");
@@ -323,6 +344,25 @@ class H2GatewayRoutesIntegrationTest {
                 .header("Accept-Language", "ko-KR").GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, ko.statusCode());
         assertTrue(ko.body().contains("메서드 명명"));
+
+        HttpResponse<String> rulesSearchKo = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/search?ps=1"))
+                .header("Accept-Language", "ko-KR").GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, rulesSearchKo.statusCode());
+        assertTrue(rulesSearchKo.body().contains("메서드 명명"));
+
+        HttpResponse<String> rulesSearchEn = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/search?ps=1"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, rulesSearchEn.statusCode());
+        assertTrue(rulesSearchEn.body().contains("Method names"));
+        assertFalse(rulesSearchEn.body().contains("메서드 명명"));
+
+        HttpResponse<String> rulesSearchUnauth = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/search?ps=1&auth=required"))
+                .header("Accept-Language", "ko-KR").GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, rulesSearchUnauth.statusCode());
+        assertTrue(rulesSearchUnauth.body().contains("Authentication is required"));
 
         HttpResponse<String> warnKo = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/ce/analysis_status?component=demo"))

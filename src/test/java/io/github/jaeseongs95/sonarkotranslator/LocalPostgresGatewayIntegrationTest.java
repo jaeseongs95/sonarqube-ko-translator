@@ -77,6 +77,31 @@ class LocalPostgresGatewayIntegrationTest {
                     os.write(bytes);
                 }
             });
+            mockUpstream.createContext("/api/rules/search", exchange -> {
+                String json = """
+                        {
+                          "total": 1,
+                          "rules": [
+                            {
+                              "key": "java:S100",
+                              "name": "Method names should comply with a naming convention",
+                              "descriptionSections": [
+                                {
+                                  "key": "how_to_fix",
+                                  "content": "<p>Use <code>camelCase</code> for methods.</p><pre><code>// Noncompliant\\nint Bad_Name() { return 1; }</code></pre>"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                        """;
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
+            });
             mockUpstream.createContext("/api/v2/dashboards", exchange -> {
                 String json = """
                         {
@@ -311,6 +336,25 @@ class LocalPostgresGatewayIntegrationTest {
         JsonNode enRuleJson = objectMapper.readTree(enRuleRes.body()).get("rule");
         assertEquals(ruleNameSrc, enRuleJson.get("name").asString());
         assertFalse(enRuleRes.body().contains("비준수"));
+
+        HttpResponse<String> koRulesSearchRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/search?ps=1"))
+                .header("Accept-Language", "ko-KR,ko;q=0.9")
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, koRulesSearchRes.statusCode());
+        JsonNode koRulesSearchItem = objectMapper.readTree(koRulesSearchRes.body()).get("rules").get(0);
+        assertEquals("메서드 이름은 명명 규칙을 준수해야 합니다", koRulesSearchItem.get("name").asString());
+        assertTrue(koRulesSearchItem.get("descriptionSections").get(0).get("content").asString().contains("// 비준수"));
+
+        HttpResponse<String> enRulesSearchRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/search?ps=1"))
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, enRulesSearchRes.statusCode());
+        JsonNode enRulesSearchItem = objectMapper.readTree(enRulesSearchRes.body()).get("rules").get(0);
+        assertEquals(ruleNameSrc, enRulesSearchItem.get("name").asString());
+        assertFalse(enRulesSearchRes.body().contains("비준수"));
 
         HttpResponse<String> dashRes = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/v2/dashboards"))
