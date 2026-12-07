@@ -14,8 +14,11 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -141,13 +144,18 @@ public class RestSonarApiClient implements SonarApiClient {
 
     private JsonNode parseBoundedResponse(
             String uri,
-            org.springframework.http.client.ClientHttpResponse response,
+            ClientHttpResponse response,
             AtomicReference<IOException> ceilingViolation
     ) {
         try {
-            if (response.getStatusCode().isError()) {
+            HttpStatusCode status = response.getStatusCode();
+            if (!status.is2xxSuccessful()) {
                 throw new IllegalStateException(
-                        "SonarQube API request failed (" + uri + "): HTTP " + response.getStatusCode().value());
+                        "SonarQube API request failed (" + uri + "): HTTP " + status.value());
+            }
+            if (status.value() == HttpStatus.NO_CONTENT.value()) {
+                throw new IllegalStateException(
+                        "SonarQube API returned empty response (" + uri + "): HTTP " + status.value());
             }
             long contentLength = response.getHeaders().getContentLength();
             if (contentLength > maxResponseBytes) {
@@ -162,7 +170,12 @@ public class RestSonarApiClient implements SonarApiClient {
                     maxResponseBytes,
                     "SonarQube API response"
             );
-            return objectMapper.readTree(new String(bodyBytes, resolveCharset(response.getHeaders().getContentType())));
+            String bodyText = new String(bodyBytes, resolveCharset(response.getHeaders().getContentType()));
+            if (bodyText.isBlank()) {
+                throw new IllegalStateException(
+                        "SonarQube API returned empty response (" + uri + "): HTTP " + status.value());
+            }
+            return objectMapper.readTree(bodyText);
         } catch (IOException ex) {
             if (ex.getMessage() != null && ex.getMessage().contains("exceeds maximum allowed bytes")) {
                 ceilingViolation.set(ex);
@@ -173,7 +186,7 @@ public class RestSonarApiClient implements SonarApiClient {
         }
     }
 
-    private static void closeBodyQuietly(org.springframework.http.client.ClientHttpResponse response) {
+    private static void closeBodyQuietly(ClientHttpResponse response) {
         try {
             InputStream body = response.getBody();
             if (body != null) {

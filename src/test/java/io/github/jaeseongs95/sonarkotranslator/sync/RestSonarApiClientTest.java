@@ -20,10 +20,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -421,6 +425,376 @@ class RestSonarApiClientTest {
         assertThat(http500Stalled.elapsedMs())
                 .as("Rejected HTTP 500 must abort immediately without blocking on stalled error body")
                 .isLessThan(1_500L);
+    }
+
+    @Test
+    void rejectsNon2xxRedirectNoContentAndBlankResponsesWithoutDrainingBody() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectProvider<RestClient.Builder> emptyProvider =
+                new DefaultListableBeanFactory().getBeanProvider(RestClient.Builder.class);
+        long hundredMiB = 100L * 1024 * 1024;
+        long maxAllowedDrainBytes = 10L * 1024 * 1024;
+
+        // 1) HTTP 302 empty redirect: both endpoints must throw IllegalStateException containing HTTP 302
+        for (java.util.function.Consumer<RestSonarApiClient> call : List.<java.util.function.Consumer<RestSonarApiClient>>of(
+                RestSonarApiClient::fetchVersion, RestSonarApiClient::fetchKoMessages)) {
+            RawResponseOutcome redirectEmpty = executeAgainstRawLoopbackServer(
+                    mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                    (out, bytesSent, release) -> {
+                        out.write(("HTTP/1.1 302 Found\r\nLocation: https://example.invalid/login\r\n"
+                                + "Content-Length: 0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                        out.flush();
+                    },
+                    call
+            );
+            assertThat(redirectEmpty.thrown())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("HTTP 302");
+        }
+
+        // 2) HTTP 302 with oversized 100 MiB body: both endpoints must reject and abort without draining
+        for (java.util.function.Consumer<RestSonarApiClient> call : List.<java.util.function.Consumer<RestSonarApiClient>>of(
+                RestSonarApiClient::fetchVersion, RestSonarApiClient::fetchKoMessages)) {
+            RawResponseOutcome redirectLarge = executeAgainstRawLoopbackServer(
+                    mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                    (out, bytesSent, release) -> {
+                        out.write(("HTTP/1.1 302 Found\r\nLocation: https://example.invalid/login\r\n"
+                                + "Content-Type: text/html\r\nContent-Length: " + hundredMiB
+                                + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                        out.flush();
+                        streamPadding(out, hundredMiB, bytesSent);
+                    },
+                    call
+            );
+            assertThat(redirectLarge.thrown())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("HTTP 302");
+            assertThat(redirectLarge.bytesSent())
+                    .as("Rejected HTTP 302 body must not be drained to EOF")
+                    .isLessThan(maxAllowedDrainBytes);
+            assertThat(redirectLarge.elapsedMs()).isLessThan(2_000L);
+        }
+
+        // 3) HTTP 204 No Content: both endpoints must throw IllegalStateException containing HTTP 204
+        for (java.util.function.Consumer<RestSonarApiClient> call : List.<java.util.function.Consumer<RestSonarApiClient>>of(
+                RestSonarApiClient::fetchVersion, RestSonarApiClient::fetchKoMessages)) {
+            RawResponseOutcome noContent = executeAgainstRawLoopbackServer(
+                    mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                    (out, bytesSent, release) -> {
+                        out.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+                                .getBytes(StandardCharsets.US_ASCII));
+                        out.flush();
+                    },
+                    call
+            );
+            assertThat(noContent.thrown())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("HTTP 204");
+        }
+
+        // 4) HTTP 200 with empty or whitespace-only body: both endpoints must reject instead of returning unknown/empty map
+        for (String blankBody : List.of("", "   \r\n")) {
+            byte[] payload = blankBody.getBytes(StandardCharsets.UTF_8);
+            for (java.util.function.Consumer<RestSonarApiClient> call : List.<java.util.function.Consumer<RestSonarApiClient>>of(
+                    RestSonarApiClient::fetchVersion, RestSonarApiClient::fetchKoMessages)) {
+                RawResponseOutcome emptyOk = executeAgainstRawLoopbackServer(
+                        mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                        (out, bytesSent, release) -> {
+                            out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                    + payload.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                            if (payload.length > 0) {
+                                out.write(payload);
+                            }
+                            out.flush();
+                        },
+                        call
+                );
+                assertThat(emptyOk.thrown())
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("HTTP 200");
+            }
+        }
+
+        // 5) HTTP 1xx informational status and 204 via stub ClientHttpResponse: verify stream close and status code
+        L10nAppProperties stubProps = new L10nAppProperties();
+        stubProps.setApiUrl("http://127.0.0.1:9000");
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        AtomicBoolean bodyClosed1xx = new AtomicBoolean();
+        RestSonarApiClient client1xx = new RestSonarApiClient(
+                stubProps, mapper, null,
+                stubRequestFactory(HttpStatus.EARLY_HINTS, headers, trackingCloseStream(bodyClosed1xx), () -> {}),
+                1024
+        );
+        assertThatThrownBy(client1xx::fetchVersion)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HTTP 103");
+        assertThat(bodyClosed1xx.get()).isTrue();
+
+        AtomicBoolean bodyClosed204 = new AtomicBoolean();
+        RestSonarApiClient client204 = new RestSonarApiClient(
+                stubProps, mapper, null,
+                stubRequestFactory(HttpStatus.NO_CONTENT, headers, trackingCloseStream("{}", bodyClosed204), () -> {}),
+                1024
+        );
+        assertThatThrownBy(client204::fetchKoMessages)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HTTP 204");
+        assertThat(bodyClosed204.get()).isTrue();
+    }
+
+    @Test
+    void abortsKeepAliveRejectedResponsesWithoutDrainingAndReusesClientForSubsequentOkRequest() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectProvider<RestClient.Builder> emptyProvider =
+                new DefaultListableBeanFactory().getBeanProvider(RestClient.Builder.class);
+        long hundredMiB = 100L * 1024 * 1024;
+        long maxAllowedDrainBytes = 10L * 1024 * 1024;
+
+        // 1) HTTP/1.1 Connection: keep-alive + oversized Content-Length (100 MiB) -> abort + immediate 200 OK reuse
+        KeepAliveOutcome clKeepAlive = executeKeepAliveAbortThenOk(
+                mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                (out, bytesSent, release) -> {
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                            + hundredMiB + "\r\nConnection: keep-alive\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    streamPadding(out, hundredMiB, bytesSent);
+                },
+                RestSonarApiClient::fetchVersion
+        );
+        assertThat(clKeepAlive.firstThrown())
+                .isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("Content-Length")
+                .hasMessageContaining("exceeds maximum allowed bytes");
+        assertThat(clKeepAlive.firstBytesSent()).isLessThan(maxAllowedDrainBytes);
+        assertThat(clKeepAlive.firstElapsedMs()).isLessThan(2_000L);
+        assertThat(clKeepAlive.followUpVersion()).isEqualTo("26.12.0.136340");
+        assertThat(clKeepAlive.followUpMessages()).isEqualTo(Map.of("cancel", "취소"));
+        assertThat(clKeepAlive.acceptedConnections()).isGreaterThanOrEqualTo(2);
+
+        // 2) HTTP/1.1 Connection: keep-alive + chunked 100 MiB -> abort + immediate 200 OK reuse
+        KeepAliveOutcome chunkedKeepAlive = executeKeepAliveAbortThenOk(
+                mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                (out, bytesSent, release) -> {
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n"
+                            + "Connection: keep-alive\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    streamChunkedPadding(out, hundredMiB, bytesSent);
+                },
+                RestSonarApiClient::fetchKoMessages
+        );
+        assertThat(chunkedKeepAlive.firstThrown())
+                .isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("exceeds maximum allowed bytes");
+        assertThat(chunkedKeepAlive.firstBytesSent()).isLessThan(maxAllowedDrainBytes);
+        assertThat(chunkedKeepAlive.firstElapsedMs()).isLessThan(2_000L);
+        assertThat(chunkedKeepAlive.followUpVersion()).isEqualTo("26.12.0.136340");
+        assertThat(chunkedKeepAlive.followUpMessages()).isEqualTo(Map.of("cancel", "취소"));
+        assertThat(chunkedKeepAlive.acceptedConnections()).isGreaterThanOrEqualTo(2);
+
+        // 3) HTTP/1.1 Connection: keep-alive + HTTP 500 100 MiB -> abort + immediate 200 OK reuse
+        KeepAliveOutcome http500KeepAlive = executeKeepAliveAbortThenOk(
+                mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                (out, bytesSent, release) -> {
+                    out.write(("HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: "
+                            + hundredMiB + "\r\nConnection: keep-alive\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    streamPadding(out, hundredMiB, bytesSent);
+                },
+                RestSonarApiClient::fetchVersion
+        );
+        assertThat(http500KeepAlive.firstThrown())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HTTP 500");
+        assertThat(http500KeepAlive.firstBytesSent()).isLessThan(maxAllowedDrainBytes);
+        assertThat(http500KeepAlive.firstElapsedMs()).isLessThan(2_000L);
+        assertThat(http500KeepAlive.followUpVersion()).isEqualTo("26.12.0.136340");
+        assertThat(http500KeepAlive.followUpMessages()).isEqualTo(Map.of("cancel", "취소"));
+        assertThat(http500KeepAlive.acceptedConnections()).isGreaterThanOrEqualTo(2);
+
+        // 4) HTTP/1.1 Connection: keep-alive + HTTP 302 100 MiB -> abort + immediate 200 OK reuse
+        KeepAliveOutcome http302KeepAlive = executeKeepAliveAbortThenOk(
+                mapper, emptyProvider, 1024, Duration.ofSeconds(5),
+                (out, bytesSent, release) -> {
+                    out.write(("HTTP/1.1 302 Found\r\nLocation: https://example.invalid/login\r\n"
+                            + "Content-Type: text/html\r\nContent-Length: " + hundredMiB
+                            + "\r\nConnection: keep-alive\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    streamPadding(out, hundredMiB, bytesSent);
+                },
+                RestSonarApiClient::fetchKoMessages
+        );
+        assertThat(http302KeepAlive.firstThrown())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HTTP 302");
+        assertThat(http302KeepAlive.firstBytesSent()).isLessThan(maxAllowedDrainBytes);
+        assertThat(http302KeepAlive.firstElapsedMs()).isLessThan(2_000L);
+        assertThat(http302KeepAlive.followUpVersion()).isEqualTo("26.12.0.136340");
+        assertThat(http302KeepAlive.followUpMessages()).isEqualTo(Map.of("cancel", "취소"));
+        assertThat(http302KeepAlive.acceptedConnections()).isGreaterThanOrEqualTo(2);
+    }
+
+    private record KeepAliveOutcome(
+            Throwable firstThrown,
+            long firstBytesSent,
+            long firstElapsedMs,
+            String followUpVersion,
+            Map<String, String> followUpMessages,
+            int acceptedConnections
+    ) {
+    }
+
+    private static KeepAliveOutcome executeKeepAliveAbortThenOk(
+            ObjectMapper mapper,
+            ObjectProvider<RestClient.Builder> builderProvider,
+            int maxResponseBytes,
+            Duration readTimeout,
+            RawServerWriter firstResponseWriter,
+            java.util.function.Consumer<RestSonarApiClient> firstInvocation
+    ) throws Exception {
+        AtomicLong firstBytesSent = new AtomicLong();
+        AtomicInteger acceptedConnections = new AtomicInteger();
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch firstHandlerDone = new CountDownLatch(1);
+        List<Thread> workerThreads = new CopyOnWriteArrayList<>();
+
+        try (ServerSocket serverSocket = new ServerSocket(0, 16, InetAddress.getLoopbackAddress())) {
+            Thread acceptThread = Thread.ofPlatform().daemon(true).name("raw-sonar-keepalive-accept").start(() -> {
+                while (!serverSocket.isClosed()) {
+                    try {
+                        Socket client = serverSocket.accept();
+                        int connIndex = acceptedConnections.incrementAndGet();
+                        Thread worker = Thread.ofPlatform().daemon(true)
+                                .name("raw-sonar-keepalive-conn-" + connIndex)
+                                .start(() -> handleKeepAliveConnection(
+                                        client, connIndex, firstResponseWriter,
+                                        firstBytesSent, release, firstHandlerDone));
+                        workerThreads.add(worker);
+                    } catch (IOException ignored) {
+                        // ServerSocket closed during shutdown
+                        break;
+                    }
+                }
+            });
+
+            L10nAppProperties props = new L10nAppProperties();
+            props.setApiUrl("http://127.0.0.1:" + serverSocket.getLocalPort());
+            RestSonarApiClient client = new RestSonarApiClient(
+                    props, mapper, builderProvider, maxResponseBytes, Duration.ofSeconds(2), readTimeout);
+
+            long startNs = System.nanoTime();
+            Throwable caught = null;
+            try {
+                firstInvocation.accept(client);
+            } catch (Throwable t) {
+                caught = t;
+            }
+            long firstElapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+            release.countDown();
+            assertThat(firstHandlerDone.await(5, TimeUnit.SECONDS))
+                    .as("Aborted keep-alive server handler should observe client disconnect promptly")
+                    .isTrue();
+
+            long followUpStartNs = System.nanoTime();
+            String followUpVersion = client.fetchVersion();
+            Map<String, String> followUpMessages = client.fetchKoMessages();
+            long followUpElapsedMs = (System.nanoTime() - followUpStartNs) / 1_000_000L;
+            assertThat(followUpElapsedMs)
+                    .as("Subsequent 200 OK calls on the same RestSonarApiClient instance must succeed promptly")
+                    .isLessThan(2_000L);
+
+            serverSocket.close();
+            acceptThread.join(1_000L);
+            for (Thread worker : workerThreads) {
+                worker.join(1_000L);
+            }
+            return new KeepAliveOutcome(
+                    caught,
+                    firstBytesSent.get(),
+                    firstElapsedMs,
+                    followUpVersion,
+                    followUpMessages,
+                    acceptedConnections.get()
+            );
+        }
+    }
+
+    private static void handleKeepAliveConnection(
+            Socket socket,
+            int connIndex,
+            RawServerWriter firstResponseWriter,
+            AtomicLong firstBytesSent,
+            CountDownLatch release,
+            CountDownLatch firstHandlerDone
+    ) {
+        try (Socket client = socket) {
+            client.setSoTimeout(3_000);
+            InputStream in = client.getInputStream();
+            OutputStream out = client.getOutputStream();
+            if (connIndex == 1) {
+                try {
+                    if (readHttpRequestHead(in) != null) {
+                        firstResponseWriter.respond(out, firstBytesSent, release);
+                    }
+                } finally {
+                    firstHandlerDone.countDown();
+                }
+                return;
+            }
+            String requestHead;
+            while ((requestHead = readHttpRequestHead(in)) != null) {
+                byte[] body = requestHead.contains("/api/l10n/index")
+                        ? "{\"messages\":{\"cancel\":\"취소\"}}".getBytes(StandardCharsets.UTF_8)
+                        : "{\"version\":\"26.12.0.136340\"}".getBytes(StandardCharsets.UTF_8);
+                String headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=UTF-8\r\n"
+                        + "Content-Length: " + body.length + "\r\nConnection: keep-alive\r\n\r\n";
+                out.write(headers.getBytes(StandardCharsets.US_ASCII));
+                out.write(body);
+                out.flush();
+            }
+        } catch (Exception ignored) {
+            // Expected on aborted connection or idle keep-alive close
+        }
+    }
+
+    private static String readHttpRequestHead(InputStream in) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        int matched = 0;
+        int b;
+        while ((b = in.read()) != -1) {
+            sb.append((char) b);
+            if ((matched == 0 || matched == 2) && b == '\r') {
+                matched++;
+            } else if ((matched == 1 || matched == 3) && b == '\n') {
+                matched++;
+            } else {
+                matched = (b == '\r') ? 1 : 0;
+            }
+            if (matched == 4) {
+                return sb.toString();
+            }
+        }
+        return null;
+    }
+
+    private static InputStream trackingCloseStream(AtomicBoolean closedFlag) {
+        return trackingCloseStream("", closedFlag);
+    }
+
+    private static InputStream trackingCloseStream(String payload, AtomicBoolean closedFlag) {
+        ByteArrayInputStream delegate = new ByteArrayInputStream(payload.getBytes(StandardCharsets.UTF_8));
+        return new InputStream() {
+            @Override
+            public int read() {
+                return delegate.read();
+            }
+
+            @Override
+            public void close() {
+                closedFlag.set(true);
+            }
+        };
     }
 
     @FunctionalInterface
