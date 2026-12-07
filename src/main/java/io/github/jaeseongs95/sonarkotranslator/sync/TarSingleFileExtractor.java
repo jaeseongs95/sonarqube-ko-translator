@@ -23,7 +23,9 @@ final class TarSingleFileExtractor {
     private static final int MAX_METADATA_HEADERS = 8;
     private static final int MAX_PAX_BYTES = 64 * 1024;
     private static final int MAX_GNU_LONGNAME_BYTES = 16 * 1024;
-    private static final int MAX_TRAILING_ZERO_BLOCKS = 16;
+    private static final int MAX_TRAILING_ZERO_BLOCKS = 32;
+    private static final String ERR_NO_REGULAR_ENTRY = "Container archive contained no regular file entry";
+    private static final String ERR_INVALID_PAX_SIZE = "Invalid PAX size attribute";
 
     private TarSingleFileExtractor() {
     }
@@ -38,31 +40,54 @@ final class TarSingleFileExtractor {
             throw new IllegalArgumentException("maxBytes must be non-negative: " + maxBytes);
         }
         byte[] block = new byte[BLOCK_SIZE];
-        Long paxSize = null;
+        Long globalPaxSize = null;
+        Long entryPaxSize = null;
         int metadataHeaders = 0;
 
         while (true) {
-            readRequiredHeaderBlock(tarStream, block);
+            readRequiredHeaderBlock(tarStream, block, metadataHeaders == 0, onAbort);
             byte typeFlag = block[156];
             if (isMetadataHeader(typeFlag)) {
                 metadataHeaders = incrementMetadataCount(metadataHeaders, onAbort);
-                paxSize = consumeMetadataPayload(tarStream, block, typeFlag, paxSize, onAbort);
+                if (typeFlag == 'g') {
+                    globalPaxSize = consumePaxHeader(tarStream, block, globalPaxSize, onAbort);
+                } else if (typeFlag == 'x') {
+                    entryPaxSize = consumePaxHeader(tarStream, block, entryPaxSize, onAbort);
+                } else {
+                    consumeGnuLongNameHeader(tarStream, block, onAbort);
+                }
                 continue;
             }
             validateRegularHeader(block, typeFlag, onAbort);
-            long entrySize = resolveValidatedEntrySize(block, paxSize, maxBytes, onAbort);
+            Long effectivePaxSize = entryPaxSize != null ? entryPaxSize : globalPaxSize;
+            long entrySize = resolveValidatedEntrySize(block, effectivePaxSize, maxBytes, onAbort);
             writeRegularPayloadNoFollow(tarStream, safeDest, entrySize, onAbort);
-            skipPadding(tarStream, entrySize);
+            skipPadding(tarStream, entrySize, onAbort);
             drainTrailingZeroBlocksAndRejectExtraEntries(tarStream, block, onAbort);
             return;
         }
     }
 
-    private static void readRequiredHeaderBlock(InputStream tarStream, byte[] block) throws IOException {
-        if (!readBlockOrEof(tarStream, block) || isZeroBlock(block)) {
-            throw new IOException("Container archive contained no regular file entry");
+    private static void readRequiredHeaderBlock(
+            InputStream tarStream,
+            byte[] block,
+            boolean firstBlock,
+            Runnable onAbort
+    ) throws IOException {
+        int bytesRead = readBlock(tarStream, block);
+        if (bytesRead == 0) {
+            if (firstBlock) {
+                throw new IOException(ERR_NO_REGULAR_ENTRY);
+            }
+            throw abort(onAbort, ERR_NO_REGULAR_ENTRY);
         }
-        verifyChecksum(block);
+        if (bytesRead < BLOCK_SIZE) {
+            throw abortEof(onAbort, "Truncated tar block (" + bytesRead + " of " + BLOCK_SIZE + " bytes)");
+        }
+        if (isZeroBlock(block)) {
+            throw abort(onAbort, ERR_NO_REGULAR_ENTRY);
+        }
+        verifyChecksum(block, onAbort);
     }
 
     private static boolean isMetadataHeader(byte typeFlag) {
@@ -77,28 +102,37 @@ final class TarSingleFileExtractor {
         return next;
     }
 
-    private static Long consumeMetadataPayload(
+    private static void consumeGnuLongNameHeader(InputStream tarStream, byte[] block, Runnable onAbort)
+            throws IOException {
+        long size = parseHeaderSize(block, onAbort);
+        if (size > MAX_GNU_LONGNAME_BYTES) {
+            throw abort(onAbort, "GNU long-name header exceeds maximum allowed bytes");
+        }
+        skipExact(tarStream, size, onAbort);
+        skipPadding(tarStream, size, onAbort);
+    }
+
+    private static Long consumePaxHeader(
             InputStream tarStream,
             byte[] block,
-            byte typeFlag,
             Long currentPaxSize,
             Runnable onAbort
     ) throws IOException {
-        long size = parseTarNumber(block, 124, 12);
-        if (typeFlag == 'L') {
-            if (size < 0 || size > MAX_GNU_LONGNAME_BYTES) {
-                throw abort(onAbort, "GNU long-name header exceeds maximum allowed bytes");
-            }
-            skipExact(tarStream, size);
-            skipPadding(tarStream, size);
-            return currentPaxSize;
-        }
-        if (size < 0 || size > MAX_PAX_BYTES) {
+        long size = parseHeaderSize(block, onAbort);
+        if (size > MAX_PAX_BYTES) {
             throw abort(onAbort, "PAX extended header exceeds maximum allowed bytes");
         }
-        byte[] paxBytes = readExactBytes(tarStream, (int) size);
-        skipPadding(tarStream, size);
-        return typeFlag == 'x' ? parsePaxRecords(paxBytes, currentPaxSize, onAbort) : currentPaxSize;
+        byte[] paxBytes = readExactBytes(tarStream, (int) size, onAbort);
+        skipPadding(tarStream, size, onAbort);
+        return parsePaxRecords(paxBytes, currentPaxSize, onAbort);
+    }
+
+    private static long parseHeaderSize(byte[] block, Runnable onAbort) throws IOException {
+        try {
+            return parseTarNumber(block, 124, 12);
+        } catch (IOException e) {
+            throw abort(onAbort, "Invalid tar header size field", e);
+        }
     }
 
     private static void validateRegularHeader(byte[] block, byte typeFlag, Runnable onAbort) throws IOException {
@@ -116,10 +150,7 @@ final class TarSingleFileExtractor {
             long maxBytes,
             Runnable onAbort
     ) throws IOException {
-        long entrySize = paxSize != null ? paxSize : parseTarNumber(block, 124, 12);
-        if (entrySize < 0) {
-            throw abort(onAbort, "Negative container entry size: " + entrySize);
-        }
+        long entrySize = paxSize != null ? paxSize : parseHeaderSize(block, onAbort);
         if (entrySize > maxBytes) {
             throw abort(onAbort, "Container file exceeds maximum allowed bytes: " + maxBytes);
         }
@@ -143,7 +174,7 @@ final class TarSingleFileExtractor {
         )) {
             streamBytesToChannel(in, channel, entrySize);
         } catch (IOException ex) {
-            if (!(ex instanceof EOFException) && onAbort != null) {
+            if (onAbort != null) {
                 onAbort.run();
             }
             throw ex;
@@ -172,72 +203,120 @@ final class TarSingleFileExtractor {
             byte[] block,
             Runnable onAbort
     ) throws IOException {
-        for (int i = 0; i < MAX_TRAILING_ZERO_BLOCKS; i++) {
-            if (!readBlockOrEof(in, block)) {
+        int zeroBlocks = 0;
+        while (true) {
+            int bytesRead = readBlock(in, block);
+            if (bytesRead == 0) {
                 return;
+            }
+            if (bytesRead < BLOCK_SIZE) {
+                throw abortEof(onAbort, "Truncated trailing tar block (" + bytesRead + " of " + BLOCK_SIZE + " bytes)");
             }
             if (!isZeroBlock(block)) {
                 throw abort(onAbort, "Container archive must contain exactly one regular file");
+            }
+            zeroBlocks++;
+            if (zeroBlocks > MAX_TRAILING_ZERO_BLOCKS) {
+                throw abort(onAbort, "Container archive exceeded maximum trailing zero blocks");
             }
         }
     }
 
     private static Long parsePaxRecords(byte[] paxBytes, Long currentSize, Runnable onAbort) throws IOException {
         Long resolvedSize = currentSize;
-        String text = new String(paxBytes, StandardCharsets.UTF_8);
         int idx = 0;
-        while (idx < text.length()) {
-            int space = text.indexOf(' ', idx);
+        while (idx < paxBytes.length) {
+            int space = indexOfByte(paxBytes, idx, paxBytes.length, (byte) ' ');
             if (space <= idx) {
                 throw abort(onAbort, "Malformed PAX extended header record");
             }
-            int recLen = parsePaxRecordLength(text, idx, space, onAbort);
-            resolvedSize = applyPaxKeyValue(text.substring(space + 1, idx + recLen), resolvedSize, onAbort);
-            idx += recLen;
+            int recLen = parsePaxRecordLength(paxBytes, idx, space, onAbort);
+            int recEnd = idx + recLen;
+            if (paxBytes[recEnd - 1] != (byte) '\n') {
+                throw abort(onAbort, "Malformed PAX extended header record (missing newline)");
+            }
+            resolvedSize = applyPaxKeyValue(paxBytes, space + 1, recEnd - 1, resolvedSize, onAbort);
+            idx = recEnd;
         }
         return resolvedSize;
     }
 
-    private static int parsePaxRecordLength(String text, int idx, int space, Runnable onAbort) throws IOException {
-        int recLen;
-        try {
-            recLen = Integer.parseInt(text.substring(idx, space));
-        } catch (NumberFormatException e) {
-            throw abort(onAbort, "Invalid PAX record length");
+    private static int parsePaxRecordLength(byte[] paxBytes, int idx, int space, Runnable onAbort) throws IOException {
+        long recLen = 0L;
+        for (int i = idx; i < space; i++) {
+            int digit = paxBytes[i] - '0';
+            if (digit < 0 || digit > 9) {
+                throw abort(onAbort, "Invalid PAX record length");
+            }
+            recLen = recLen * 10L + digit;
+            if (recLen > paxBytes.length - idx) {
+                throw abort(onAbort, "Out-of-bounds PAX record length");
+            }
         }
-        if (recLen <= (space - idx + 1) || idx + recLen > text.length()) {
+        int minLen = (space - idx) + 2;
+        if (recLen < minLen) {
             throw abort(onAbort, "Out-of-bounds PAX record length");
         }
-        return recLen;
+        return (int) recLen;
     }
 
-    private static Long applyPaxKeyValue(String rawKv, Long currentSize, Runnable onAbort) throws IOException {
-        String kv = rawKv.endsWith("\n") ? rawKv.substring(0, rawKv.length() - 1) : rawKv;
-        int eq = kv.indexOf('=');
-        if (eq <= 0) {
-            return currentSize;
+    private static Long applyPaxKeyValue(
+            byte[] paxBytes,
+            int start,
+            int end,
+            Long currentSize,
+            Runnable onAbort
+    ) throws IOException {
+        int eq = indexOfByte(paxBytes, start, end, (byte) '=');
+        if (eq <= start) {
+            throw abort(onAbort, "Malformed PAX extended header record (missing key=value)");
         }
-        String key = kv.substring(0, eq);
-        String val = kv.substring(eq + 1);
-        if ("linkpath".equals(key) && !val.isEmpty()) {
-            throw abort(onAbort, "Non-regular container entry rejected (PAX linkpath)");
+        String key = new String(paxBytes, start, eq - start, StandardCharsets.UTF_8);
+        int valStart = eq + 1;
+        if ("linkpath".equals(key)) {
+            if (end > valStart) {
+                throw abort(onAbort, "Non-regular container entry rejected (PAX linkpath)");
+            }
+            return currentSize;
         }
         if (!"size".equals(key)) {
             return currentSize;
         }
+        return parsePaxSize(paxBytes, valStart, end, onAbort);
+    }
+
+    private static long parsePaxSize(byte[] paxBytes, int start, int end, Runnable onAbort) throws IOException {
+        if (start >= end) {
+            throw abort(onAbort, ERR_INVALID_PAX_SIZE);
+        }
+        for (int i = start; i < end; i++) {
+            if (paxBytes[i] < '0' || paxBytes[i] > '9') {
+                throw abort(onAbort, ERR_INVALID_PAX_SIZE);
+            }
+        }
+        String val = new String(paxBytes, start, end - start, StandardCharsets.US_ASCII);
         try {
             return Long.parseLong(val);
         } catch (NumberFormatException e) {
-            throw abort(onAbort, "Invalid PAX size attribute");
+            throw abort(onAbort, ERR_INVALID_PAX_SIZE, e);
         }
     }
 
-    private static void verifyChecksum(byte[] header) throws IOException {
+    private static int indexOfByte(byte[] data, int fromIndex, int toIndex, byte target) {
+        for (int i = fromIndex; i < toIndex; i++) {
+            if (data[i] == target) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static void verifyChecksum(byte[] header, Runnable onAbort) throws IOException {
         long stored;
         try {
             stored = parseTarNumber(header, 148, 8);
         } catch (IOException e) {
-            throw new IOException("Invalid tar header checksum field", e);
+            throw abort(onAbort, "Invalid tar header checksum field", e);
         }
         long unsignedSum = 0L;
         long signedSum = 0L;
@@ -247,7 +326,7 @@ final class TarSingleFileExtractor {
             signedSum += b;
         }
         if (stored != unsignedSum && stored != signedSum) {
-            throw new IOException("Tar header checksum mismatch");
+            throw abort(onAbort, "Tar header checksum mismatch");
         }
     }
 
@@ -264,7 +343,7 @@ final class TarSingleFileExtractor {
         }
         long val = buf[offset] & 0x7FL;
         for (int i = 1; i < length; i++) {
-            if ((val >>> 56) != 0) {
+            if ((val >>> 55) != 0) {
                 throw new IOException("Binary tar header field overflow");
             }
             val = (val << 8) | (buf[offset + i] & 0xFFL);
@@ -309,48 +388,45 @@ final class TarSingleFileExtractor {
         return b == 0 || b == ' ';
     }
 
-    private static boolean readBlockOrEof(InputStream in, byte[] block) throws IOException {
+    private static int readBlock(InputStream in, byte[] block) throws IOException {
         int total = 0;
         while (total < BLOCK_SIZE) {
             int n = in.read(block, total, BLOCK_SIZE - total);
             if (n == -1) {
-                if (total == 0) {
-                    return false;
-                }
-                throw new EOFException("Truncated tar block (" + total + " of " + BLOCK_SIZE + " bytes)");
+                return total;
             }
             total += n;
         }
-        return true;
+        return total;
     }
 
-    private static byte[] readExactBytes(InputStream in, int len) throws IOException {
+    private static byte[] readExactBytes(InputStream in, int len, Runnable onAbort) throws IOException {
         byte[] out = new byte[len];
         int total = 0;
         while (total < len) {
             int n = in.read(out, total, len - total);
             if (n == -1) {
-                throw new EOFException("Unexpected EOF while reading tar metadata");
+                throw abortEof(onAbort, "Unexpected EOF while reading tar metadata");
             }
             total += n;
         }
         return out;
     }
 
-    private static void skipPadding(InputStream in, long size) throws IOException {
+    private static void skipPadding(InputStream in, long size, Runnable onAbort) throws IOException {
         int rem = (int) (size % BLOCK_SIZE);
         if (rem != 0) {
-            skipExact(in, BLOCK_SIZE - rem);
+            skipExact(in, BLOCK_SIZE - rem, onAbort);
         }
     }
 
-    private static void skipExact(InputStream in, long bytes) throws IOException {
+    private static void skipExact(InputStream in, long bytes, Runnable onAbort) throws IOException {
         byte[] discard = new byte[(int) Math.min(4096L, Math.max(1L, bytes))];
         long remaining = bytes;
         while (remaining > 0) {
             int n = in.read(discard, 0, (int) Math.min(discard.length, remaining));
             if (n == -1) {
-                throw new EOFException("Unexpected EOF while skipping tar padding");
+                throw abortEof(onAbort, "Unexpected EOF while skipping tar padding");
             }
             remaining -= n;
         }
@@ -392,5 +468,19 @@ final class TarSingleFileExtractor {
             onAbort.run();
         }
         return new IOException(message);
+    }
+
+    private static IOException abort(Runnable onAbort, String message, Throwable cause) {
+        if (onAbort != null) {
+            onAbort.run();
+        }
+        return new IOException(message, cause);
+    }
+
+    private static EOFException abortEof(Runnable onAbort, String message) {
+        if (onAbort != null) {
+            onAbort.run();
+        }
+        return new EOFException(message);
     }
 }

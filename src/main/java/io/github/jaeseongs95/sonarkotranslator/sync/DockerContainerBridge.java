@@ -84,25 +84,52 @@ public class DockerContainerBridge implements ContainerBridge {
 
     Path prepareVerifiedWorkDir() throws IOException {
         Path workDir = resolveWorkDir();
-        rejectExistingNonDirectoryAncestors(workDir);
+        verifyDirectoryAncestorsNoFollow(workDir, true);
         Files.createDirectories(workDir);
+        verifyDirectoryAncestorsNoFollow(workDir, false);
         return workDir.toRealPath(LinkOption.NOFOLLOW_LINKS);
     }
 
-    private static void rejectExistingNonDirectoryAncestors(Path targetDir) throws IOException {
+    private static void verifyDirectoryAncestorsNoFollow(Path targetDir, boolean allowMissing) throws IOException {
         Path cursor = targetDir.getRoot();
         for (Path segment : targetDir) {
             cursor = cursor.resolve(segment);
             BasicFileAttributes attrs;
             try {
                 attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            } catch (NoSuchFileException ignored) {
-                break;
+            } catch (NoSuchFileException ex) {
+                if (allowMissing) {
+                    break;
+                }
+                throw ex;
             }
             if (!attrs.isDirectory() || attrs.isSymbolicLink() || attrs.isOther()) {
                 throw new IOException("work-dir ancestor must not be a link or non-directory: " + cursor);
             }
         }
+    }
+
+    private static void verifyParentMatchesWorkDir(Path safeDest, Path workDirReal, boolean illegalArgOnEscape)
+            throws IOException {
+        Path parent = safeDest.getParent();
+        if (parent == null) {
+            throw parentMismatchException(safeDest, illegalArgOnEscape);
+        }
+        try {
+            verifyDirectoryAncestorsNoFollow(parent, false);
+        } catch (NoSuchFileException ignored) {
+            throw parentMismatchException(safeDest, illegalArgOnEscape);
+        }
+        if (!parent.toRealPath(LinkOption.NOFOLLOW_LINKS).equals(workDirReal)) {
+            throw parentMismatchException(safeDest, illegalArgOnEscape);
+        }
+    }
+
+    private static IOException parentMismatchException(Path safeDest, boolean illegalArgOnEscape) {
+        if (illegalArgOnEscape) {
+            throw new IllegalArgumentException("dest must reside directly inside work-dir: " + safeDest);
+        }
+        return new IOException("Copied destination escaped work-dir: " + safeDest);
     }
 
     static Path validateDestinationPath(Path dest) {
@@ -114,11 +141,7 @@ public class DockerContainerBridge implements ContainerBridge {
     }
 
     static void verifyDestinationBeforeWrite(Path safeDest, Path workDirReal) throws IOException {
-        Path parent = safeDest.getParent();
-        if (parent == null || !Files.exists(parent, LinkOption.NOFOLLOW_LINKS)
-                || !parent.toRealPath(LinkOption.NOFOLLOW_LINKS).equals(workDirReal)) {
-            throw new IllegalArgumentException("dest must reside directly inside work-dir: " + safeDest);
-        }
+        verifyParentMatchesWorkDir(safeDest, workDirReal, true);
         BasicFileAttributes existing;
         try {
             existing = Files.readAttributes(safeDest, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -132,19 +155,24 @@ public class DockerContainerBridge implements ContainerBridge {
     }
 
     static void verifyCopiedRegularFile(Path safeDest, Path workDirReal, long maxBytes) throws IOException {
+        verifyParentMatchesWorkDir(safeDest, workDirReal, false);
         BasicFileAttributes attrs = Files.readAttributes(safeDest, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) {
             Files.deleteIfExists(safeDest);
             throw new IOException("Copied destination is not a regular file: " + safeDest);
         }
-        Path parent = safeDest.getParent();
-        if (parent == null || !parent.toRealPath(LinkOption.NOFOLLOW_LINKS).equals(workDirReal)) {
-            Files.deleteIfExists(safeDest);
-            throw new IOException("Copied destination escaped work-dir: " + safeDest);
-        }
         if (attrs.size() > maxBytes) {
             Files.deleteIfExists(safeDest);
             throw new IOException("Container file exceeds maximum allowed bytes: " + maxBytes);
+        }
+    }
+
+    static void deleteDestIfParentStillVerified(Path safeDest, Path workDirReal) {
+        try {
+            verifyParentMatchesWorkDir(safeDest, workDirReal, false);
+            Files.deleteIfExists(safeDest);
+        } catch (IOException ignored) {
+            // Refuse to delete through a swapped or unverified parent directory
         }
     }
 
@@ -327,7 +355,7 @@ public class DockerContainerBridge implements ContainerBridge {
             succeeded = true;
         } finally {
             if (!succeeded) {
-                Files.deleteIfExists(safeDest);
+                deleteDestIfParentStillVerified(safeDest, workDirReal);
             }
         }
     }

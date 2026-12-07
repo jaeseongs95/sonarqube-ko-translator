@@ -379,7 +379,7 @@ class DockerContainerBridgeTest {
         assertThat(Files.exists(destLink2, LinkOption.NOFOLLOW_LINKS)).isFalse();
         assertThat(Files.readString(canaryInOutside, StandardCharsets.UTF_8)).isEqualTo("UNTOUCHED");
 
-        // 3) Destination outside work-dir or exceeding maxBytes in post-copy check -> rejected & cleaned up
+        // 3) Destination outside work-dir or exceeding maxBytes in post-copy check -> rejected without deleting outside files
         Path outsideFile = outsideDir.resolve("escaped.js");
         Files.writeString(outsideFile, "ok", StandardCharsets.UTF_8);
         assertThatThrownBy(() -> DockerContainerBridge.verifyDestinationBeforeWrite(outsideFile, workReal))
@@ -388,7 +388,23 @@ class DockerContainerBridgeTest {
         assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(outsideFile, workReal, 1024))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("escaped work-dir");
-        assertThat(Files.exists(outsideFile, LinkOption.NOFOLLOW_LINKS)).isFalse();
+        assertThat(Files.exists(outsideFile, LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.readString(outsideFile, StandardCharsets.UTF_8)).isEqualTo("ok");
+
+        Path missingParentDest = workDir.resolve("missing-sub").resolve("a.js");
+        assertThatThrownBy(() -> DockerContainerBridge.verifyDestinationBeforeWrite(missingParentDest, workReal))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("work-dir");
+        assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(missingParentDest, workReal, 1024))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("escaped work-dir");
+        Path rootDest = workReal.getRoot();
+        assertThatThrownBy(() -> DockerContainerBridge.verifyDestinationBeforeWrite(rootDest, workReal))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("work-dir");
+        assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(rootDest, workReal, 1024))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("escaped work-dir");
 
         Path oversizedInsideWork = workDir.resolve("oversized-post.js");
         Files.writeString(oversizedInsideWork, "0123456789", StandardCharsets.UTF_8);
@@ -396,6 +412,102 @@ class DockerContainerBridgeTest {
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("exceeds maximum allowed bytes");
         assertThat(Files.exists(oversizedInsideWork, LinkOption.NOFOLLOW_LINKS)).isFalse();
+    }
+
+    @Test
+    void rejectsSwappedWorkDirOrAncestorJunctionWithoutFollowingOrDeletingOutsideFiles(@TempDir Path tempDir)
+            throws Exception {
+        // 1) Direct work-dir swapped after prepareVerifiedWorkDir to NTFS junction (Windows) or symlink (POSIX)
+        Path swappableWork = Files.createDirectory(tempDir.resolve("swappable-work"));
+        Path workReal = swappableWork.toRealPath(LinkOption.NOFOLLOW_LINKS);
+        Path outsideDir = Files.createDirectory(tempDir.resolve("outside-secret"));
+        Path outsideSecret = outsideDir.resolve("secret.js");
+        Files.writeString(outsideSecret, "HOST-SECRET-DATA", StandardCharsets.UTF_8);
+
+        Files.delete(swappableWork);
+        createDirectoryLinkOrJunction(swappableWork, outsideDir);
+
+        Path swappedDest = swappableWork.resolve("secret.js");
+        assertThatThrownBy(() -> DockerContainerBridge.verifyDestinationBeforeWrite(swappedDest, workReal))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("ancestor must not be a link or non-directory");
+        assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(swappedDest, workReal, 1024))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("ancestor must not be a link or non-directory");
+        DockerContainerBridge.deleteDestIfParentStillVerified(swappedDest, workReal);
+        assertThat(Files.exists(outsideSecret, LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.readString(outsideSecret, StandardCharsets.UTF_8)).isEqualTo("HOST-SECRET-DATA");
+
+        // 2) Grandparent ancestor swapped to junction/symlink pointing to an outside tree with matching child directory
+        Path grandParent = Files.createDirectory(tempDir.resolve("gp"));
+        Path nestedWork = Files.createDirectory(grandParent.resolve("work"));
+        Path nestedWorkReal = nestedWork.toRealPath(LinkOption.NOFOLLOW_LINKS);
+        Path outsideTree = Files.createDirectory(tempDir.resolve("outside-tree"));
+        Path outsideNestedWork = Files.createDirectory(outsideTree.resolve("work"));
+        Path outsideNestedSecret = outsideNestedWork.resolve("nested.js");
+        Files.writeString(outsideNestedSecret, "NESTED-SECRET", StandardCharsets.UTF_8);
+
+        Files.delete(nestedWork);
+        Files.delete(grandParent);
+        createDirectoryLinkOrJunction(grandParent, outsideTree);
+
+        Path swappedNestedDest = nestedWork.resolve("nested.js");
+        assertThatThrownBy(() -> DockerContainerBridge.verifyDestinationBeforeWrite(swappedNestedDest, nestedWorkReal))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("ancestor must not be a link or non-directory");
+        assertThatThrownBy(() -> DockerContainerBridge.verifyCopiedRegularFile(swappedNestedDest, nestedWorkReal, 1024))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("ancestor must not be a link or non-directory");
+        DockerContainerBridge.deleteDestIfParentStillVerified(swappedNestedDest, nestedWorkReal);
+        assertThat(Files.readString(outsideNestedSecret, StandardCharsets.UTF_8)).isEqualTo("NESTED-SECRET");
+    }
+
+    @Test
+    void abortsDelayedDockerCpImmediatelyOnCorruptHeaderAndPreservesStderrOnCleanEmptyEof(@TempDir Path tempDir)
+            throws Exception {
+        Path workDir = Files.createDirectory(tempDir.resolve("work"));
+        byte[] badChecksumTar = TestTarArchives.singleRegularFile("ok.js", "hello".getBytes(StandardCharsets.UTF_8));
+        badChecksumTar[0] ^= 0x01;
+        Path badTarFile = tempDir.resolve("bad-checksum.tar");
+        Files.write(badTarFile, badChecksumTar);
+
+        Path delayedCorruptBin = createStubBin(
+                tempDir,
+                "delayed-corrupt-docker",
+                "@type \"" + badTarFile.toAbsolutePath() + "\"\r\n@ping -n 6 127.0.0.1 >nul\r\n",
+                "#!/bin/sh\ncat '" + badTarFile.toAbsolutePath() + "'\nsleep 5\n"
+        );
+        L10nAppProperties props = new L10nAppProperties();
+        props.setWorkDir(workDir.toString());
+        props.setSonarContainer("sonarqube");
+        props.setDockerBin(delayedCorruptBin.toString());
+
+        DockerContainerBridge bridge = new DockerContainerBridge(props, Duration.ofMillis(2000));
+        Path dest1 = bridge.createWorkTempFile("sq-corrupt-", ".js");
+        long startNs = System.nanoTime();
+        assertThatThrownBy(() -> bridge.copyFromContainer("/opt/sonarqube/ok.js", dest1, 1024))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("checksum");
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+        assertThat(elapsedMs)
+                .as("Corrupt tar header must abort stalled docker cp immediately instead of waiting for command timeout")
+                .isLessThan(1500L);
+        assertThat(Files.exists(dest1, LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+        // Clean 0-byte EOF with non-zero exit must still surface docker cp stderr error
+        Path stderrFailBin = createStubBin(
+                tempDir,
+                "cp-stderr-docker",
+                "@echo Error response from daemon: No such container: sonarqube 1>&2\r\n@exit /b 1\r\n",
+                "#!/bin/sh\necho 'Error response from daemon: No such container: sonarqube' >&2\nexit 1\n"
+        );
+        props.setDockerBin(stderrFailBin.toString());
+        Path dest2 = bridge.createWorkTempFile("sq-stderr-", ".js");
+        assertThatThrownBy(() -> bridge.copyFromContainer("/opt/sonarqube/ok.js", dest2, 1024))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("docker cp failed")
+                .hasMessageContaining("No such container: sonarqube");
+        assertThat(Files.exists(dest2, LinkOption.NOFOLLOW_LINKS)).isFalse();
     }
 
     @Test
