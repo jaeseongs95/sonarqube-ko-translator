@@ -461,6 +461,37 @@ class DockerContainerBridgeTest {
                 .hasMessageContaining("ancestor must not be a link or non-directory");
         DockerContainerBridge.deleteDestIfParentStillVerified(swappedNestedDest, nestedWorkReal);
         assertThat(Files.readString(outsideNestedSecret, StandardCharsets.UTF_8)).isEqualTo("NESTED-SECRET");
+
+        // 3) ContainerBridge.deleteWorkTempFile contract: deletes real work-dir files, refuses swapped/outside/missing/null paths
+        Path realWork = Files.createDirectory(tempDir.resolve("real-delete-work"));
+        L10nAppProperties deleteProps = new L10nAppProperties();
+        deleteProps.setWorkDir(realWork.toString());
+        DockerContainerBridge deleteBridge = new DockerContainerBridge(deleteProps, Duration.ofSeconds(5));
+
+        Path validTemp = deleteBridge.createWorkTempFile("sq-del-", ".tmp");
+        assertThat(Files.exists(validTemp, LinkOption.NOFOLLOW_LINKS)).isTrue();
+        deleteBridge.deleteWorkTempFile(validTemp);
+        assertThat(Files.exists(validTemp, LinkOption.NOFOLLOW_LINKS)).isFalse();
+        deleteBridge.deleteWorkTempFile(validTemp); // already deleted -> no-op
+        deleteBridge.deleteWorkTempFile(null);
+        deleteBridge.deleteWorkTempFile(outsideSecret);
+        deleteBridge.deleteWorkTempFile(Path.of("CON"));
+        assertThat(Files.exists(outsideSecret, LinkOption.NOFOLLOW_LINKS)).isTrue();
+
+        Path junctionDeleteWork = Files.createDirectory(tempDir.resolve("junction-delete-work"));
+        deleteProps.setWorkDir(junctionDeleteWork.toString());
+        Path victimPathInWork = deleteBridge.createWorkTempFile("sq-vic-", ".js");
+        Path victimOutside = outsideDir.resolve(victimPathInWork.getFileName());
+        Files.writeString(victimOutside, "PRESERVE-ME", StandardCharsets.UTF_8);
+        Files.delete(victimPathInWork);
+        Files.delete(junctionDeleteWork);
+        deleteBridge.deleteWorkTempFile(victimPathInWork); // missing work-dir -> no-op without recreating
+        assertThat(Files.exists(junctionDeleteWork, LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+        createDirectoryLinkOrJunction(junctionDeleteWork, outsideDir);
+        deleteBridge.deleteWorkTempFile(victimPathInWork); // swapped work-dir junction -> must preserve outside victim
+        assertThat(Files.exists(victimOutside, LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.readString(victimOutside, StandardCharsets.UTF_8)).isEqualTo("PRESERVE-ME");
     }
 
     @Test
@@ -552,7 +583,7 @@ class DockerContainerBridgeTest {
         }
     }
 
-    private static Path createTarStreamingStub(Path tempDir, String name, Path tarFile, Path argsLog)
+    static Path createTarStreamingStub(Path tempDir, String name, Path tarFile, Path argsLog)
             throws IOException {
         String winArgs = argsLog == null ? "" : "@echo %1>\"" + argsLog + "\"\r\n"
                 + "@echo %2>>\"" + argsLog + "\"\r\n"

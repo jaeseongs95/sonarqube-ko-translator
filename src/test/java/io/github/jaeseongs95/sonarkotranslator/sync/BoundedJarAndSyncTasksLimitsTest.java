@@ -3,6 +3,7 @@ package io.github.jaeseongs95.sonarkotranslator.sync;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.jaeseongs95.sonarkotranslator.config.L10nAppProperties;
 import io.github.jaeseongs95.sonarkotranslator.service.BoundedByteStreams;
 import io.github.jaeseongs95.sonarkotranslator.service.JsMessagesParserService;
 import io.github.jaeseongs95.sonarkotranslator.sync.BoundedJarReader.DecompressionBudget;
@@ -14,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -183,6 +185,11 @@ class BoundedJarAndSyncTasksLimitsTest {
             public Path createWorkTempFile(String prefix, String suffix) throws IOException {
                 return Files.createTempFile(workDir, prefix, suffix);
             }
+
+            @Override
+            public void deleteWorkTempFile(Path tempFile) {
+                deleteQuietly(tempFile);
+            }
         };
         assertThatThrownBy(() -> IssueTemplateTableCallbacks.syncFromContainerJars(
                 twoJarsBridge,
@@ -237,6 +244,11 @@ class BoundedJarAndSyncTasksLimitsTest {
             @Override
             public Path createWorkTempFile(String prefix, String suffix) throws IOException {
                 return Files.createTempFile(workDir, prefix, suffix);
+            }
+
+            @Override
+            public void deleteWorkTempFile(Path tempFile) {
+                deleteQuietly(tempFile);
             }
         };
 
@@ -295,6 +307,154 @@ class BoundedJarAndSyncTasksLimitsTest {
         }
     }
 
+    @Test
+    void preservesOutsideVictimFilesWhenWorkDirSwappedToJunctionAcrossAllSyncCallSites(@TempDir Path tempDir)
+            throws Exception {
+        Path outsideDir = Files.createDirectory(tempDir.resolve("outside-victims"));
+        Path validJsTar = tempDir.resolve("valid-messages.tar");
+        Files.write(validJsTar, TestTarArchives.singleRegularFile(
+                "messages-1.js",
+                "var e={\"core.ok\":\"OK\"};export{e as t};".getBytes(StandardCharsets.UTF_8)
+        ));
+        Path tarStubBin = DockerContainerBridgeTest.createTarStreamingStub(
+                tempDir, "valid-js-docker", validJsTar, null);
+
+        List<UiSourceRow> uiWrites = new ArrayList<>();
+        UiSyncStore recordingStore = new UiSyncStore(null, null) {
+            @Override
+            public void upsertRows(List<UiSourceRow> rows, String scope, String version, Map<String, String> seedKo) {
+                uiWrites.addAll(rows);
+            }
+        };
+        SonarApiClient noopApi = new SonarApiClient() {
+            @Override
+            public String fetchVersion() {
+                return "26.12";
+            }
+
+            @Override
+            public Map<String, String> fetchKoMessages() {
+                return Map.of();
+            }
+        };
+
+        // 1) UiSyncTask call site #1: sq-messages-*.js finally cleanup
+        Path workUiJs = Files.createDirectory(tempDir.resolve("work-ui-js"));
+        List<Path> uiJsVictims = new ArrayList<>();
+        DockerContainerBridge uiJsSwapBridge = junctionSwappingBridge(
+                workUiJs, tarStubBin, outsideDir, "sq-messages-",
+                "/opt/sonarqube/web/js/messages-1.js", uiJsVictims);
+        UiSyncTask uiJsTask = new UiSyncTask(uiJsSwapBridge, noopApi, new JsMessagesParserService(), recordingStore);
+        assertThatThrownBy(() -> uiJsTask.sync(new SyncContext("26.12", null)))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("ancestor must not be a link or non-directory");
+        assertThat(uiWrites).isEmpty();
+        assertThat(uiJsVictims).hasSize(1);
+        assertThat(Files.exists(uiJsVictims.getFirst(), LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.readString(uiJsVictims.getFirst(), StandardCharsets.UTF_8)).isEqualTo("OUTSIDE-VICTIM");
+
+        // 2) UiSyncTask call site #2: sq-app-*.jar finally cleanup (after messages-1.js succeeds normally)
+        Path workUiApp = Files.createDirectory(tempDir.resolve("work-ui-app"));
+        List<Path> uiAppVictims = new ArrayList<>();
+        DockerContainerBridge uiAppSwapBridge = junctionSwappingBridge(
+                workUiApp, tarStubBin, outsideDir, "sq-app-",
+                null, uiAppVictims);
+        UiSyncTask uiAppTask = new UiSyncTask(uiAppSwapBridge, noopApi, new JsMessagesParserService(), recordingStore);
+        assertThatThrownBy(() -> uiAppTask.sync(new SyncContext("26.12", null)))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("ancestor must not be a link or non-directory");
+        assertThat(uiWrites).isEmpty();
+        assertThat(uiAppVictims).hasSize(1);
+        assertThat(Files.exists(uiAppVictims.getFirst(), LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.readString(uiAppVictims.getFirst(), StandardCharsets.UTF_8)).isEqualTo("OUTSIDE-VICTIM");
+
+        // 3) DashboardsSyncTask call site #3: sq-dash-*.jar finally cleanup
+        Path workDash = Files.createDirectory(tempDir.resolve("work-dash"));
+        List<Path> dashVictims = new ArrayList<>();
+        DockerContainerBridge dashSwapBridge = junctionSwappingBridge(
+                workDash, tarStubBin, outsideDir, "sq-dash-",
+                "/opt/sonarqube/lib/sonar-application-26.12.jar", dashVictims);
+        DashboardsSyncTask dashTask = new DashboardsSyncTask(dashSwapBridge, new ObjectMapper(), recordingStore);
+        assertThatThrownBy(() -> dashTask.sync(new SyncContext("26.12", null)))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("ancestor must not be a link or non-directory");
+        assertThat(uiWrites).isEmpty();
+        assertThat(dashVictims).hasSize(1);
+        assertThat(Files.exists(dashVictims.getFirst(), LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.readString(dashVictims.getFirst(), StandardCharsets.UTF_8)).isEqualTo("OUTSIDE-VICTIM");
+
+        // 4) IssueTemplatesSyncTask / IssueTemplateTableCallbacks call site #4: sq-tpl-*.jar finally cleanup
+        Path workTpl = Files.createDirectory(tempDir.resolve("work-tpl"));
+        List<Path> tplVictims = new ArrayList<>();
+        DockerContainerBridge tplSwapBridge = junctionSwappingBridge(
+                workTpl, tarStubBin, outsideDir, "sq-tpl-",
+                "/opt/sonarqube/lib/extensions/sonar-java-plugin-1.jar", tplVictims);
+        JdbcTemplate tplDb = initTemplateTable("junction_swap_tpl_db");
+        IssueTemplatesSyncTask tplTask = new IssueTemplatesSyncTask(
+                tplSwapBridge,
+                new AnalyzerTemplateExtractor(new IssueTemplateCompiler()),
+                new IncrementalDiffExecutor(JdbcClient.create(tplDb.getDataSource()))
+        );
+        assertThatThrownBy(() -> tplTask.sync(new SyncContext("26.12", null)))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("ancestor must not be a link or non-directory");
+        assertThat(tplDb.queryForObject("SELECT COUNT(*) FROM issue_msg_template_ko", Integer.class)).isZero();
+        assertThat(tplVictims).hasSize(1);
+        assertThat(Files.exists(tplVictims.getFirst(), LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.readString(tplVictims.getFirst(), StandardCharsets.UTF_8)).isEqualTo("OUTSIDE-VICTIM");
+    }
+
+    private static DockerContainerBridge junctionSwappingBridge(
+            Path workDir,
+            Path dockerBin,
+            Path outsideDir,
+            String swapOnPrefix,
+            String fixedExecOutput,
+            List<Path> createdVictims
+    ) {
+        L10nAppProperties props = new L10nAppProperties();
+        props.setWorkDir(workDir.toString());
+        props.setDockerBin(dockerBin.toString());
+        props.setSonarContainer("sonarqube");
+        return new DockerContainerBridge(props, Duration.ofSeconds(5)) {
+            @Override
+            public String exec(String shellCmd) {
+                if (fixedExecOutput != null) {
+                    return fixedExecOutput;
+                }
+                return shellCmd.contains("messages-")
+                        ? "/opt/sonarqube/web/js/messages-1.js"
+                        : "/opt/sonarqube/lib/sonar-application-26.12.jar";
+            }
+
+            @Override
+            public Path createWorkTempFile(String prefix, String suffix) throws IOException {
+                Path created = super.createWorkTempFile(prefix, suffix);
+                if (swapOnPrefix.equals(prefix)) {
+                    Path victim = outsideDir.resolve(created.getFileName());
+                    Files.writeString(victim, "OUTSIDE-VICTIM", StandardCharsets.UTF_8);
+                    createdVictims.add(victim);
+                    Files.delete(created);
+                    Files.delete(workDir);
+                    try {
+                        DockerContainerBridgeTest.createDirectoryLinkOrJunction(workDir, outsideDir);
+                    } catch (Exception e) {
+                        throw new IOException(e);
+                    }
+                }
+                return created;
+            }
+        };
+    }
+
+    private static void deleteQuietly(Path tempFile) {
+        try {
+            Files.deleteIfExists(tempFile);
+        } catch (IOException ignored) {
+            // Test stub cleanup
+        }
+    }
+
     private static ContainerBridge singleFileCopyBridge(Path workDir, String listing, Path srcJar) {
         return new ContainerBridge() {
             @Override
@@ -310,6 +470,11 @@ class BoundedJarAndSyncTasksLimitsTest {
             @Override
             public Path createWorkTempFile(String prefix, String suffix) throws IOException {
                 return Files.createTempFile(workDir, prefix, suffix);
+            }
+
+            @Override
+            public void deleteWorkTempFile(Path tempFile) {
+                deleteQuietly(tempFile);
             }
         };
     }

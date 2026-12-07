@@ -7,7 +7,6 @@ import io.github.jaeseongs95.sonarkotranslator.sync.BoundedJarReader.JarSession;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -159,7 +158,7 @@ public class UiSyncTask implements SyncTask {
             }
             throw ex;
         } finally {
-            Files.deleteIfExists(tmpJs);
+            containerBridge.deleteWorkTempFile(tmpJs);
         }
     }
 
@@ -185,7 +184,7 @@ public class UiSyncTask implements SyncTask {
             }
             return coreProps;
         } finally {
-            Files.deleteIfExists(tmpJar);
+            containerBridge.deleteWorkTempFile(tmpJar);
         }
     }
 }

@@ -2,7 +2,6 @@ package io.github.jaeseongs95.sonarkotranslator.sync;
 
 import io.github.jaeseongs95.sonarkotranslator.sync.BoundedJarReader.DecompressionBudget;
 import io.github.jaeseongs95.sonarkotranslator.sync.BoundedJarReader.JarSession;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -70,7 +69,7 @@ public class DashboardsSyncTask implements SyncTask {
                 }
             }
         } finally {
-            Files.deleteIfExists(tmpJar);
+            containerBridge.deleteWorkTempFile(tmpJar);
         }
         syncStore.upsertRows(rows, "DASHBOARD", ctx.sonarVersion(), Map.of());
     }

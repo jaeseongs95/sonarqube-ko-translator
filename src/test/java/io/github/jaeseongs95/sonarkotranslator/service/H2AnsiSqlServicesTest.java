@@ -397,6 +397,11 @@ class H2AnsiSqlServicesTest {
                 public Path createWorkTempFile(String prefix, String suffix) throws IOException {
                     return realBridge.createWorkTempFile(prefix, suffix);
                 }
+
+                @Override
+                public void deleteWorkTempFile(Path tempFile) {
+                    realBridge.deleteWorkTempFile(tempFile);
+                }
             };
 
             SonarApiClient apiClient = new RestSonarApiClient(syncProps, mapper, emptyBuilderProvider);

@@ -61,6 +61,11 @@ class UiSyncTaskTest {
             public Path createWorkTempFile(String prefix, String suffix) throws IOException {
                 return Files.createTempFile(tempDir, prefix, suffix);
             }
+
+            @Override
+            public void deleteWorkTempFile(Path tempFile) {
+                deleteQuietly(tempFile);
+            }
         };
 
         RecordingUiSyncStore store = new RecordingUiSyncStore();
@@ -117,6 +122,11 @@ class UiSyncTaskTest {
             public Path createWorkTempFile(String prefix, String suffix) throws IOException {
                 return Files.createTempFile(workDir, prefix, suffix);
             }
+
+            @Override
+            public void deleteWorkTempFile(Path tempFile) {
+                deleteQuietly(tempFile);
+            }
         };
 
         RecordingUiSyncStore store = new RecordingUiSyncStore();
@@ -155,6 +165,11 @@ class UiSyncTaskTest {
             @Override
             public Path createWorkTempFile(String prefix, String suffix) throws IOException {
                 return Files.createTempFile(workDir, prefix, suffix);
+            }
+
+            @Override
+            public void deleteWorkTempFile(Path tempFile) {
+                deleteQuietly(tempFile);
             }
         };
         RecordingUiSyncStore countStore = new RecordingUiSyncStore();
@@ -195,6 +210,11 @@ class UiSyncTaskTest {
             @Override
             public Path createWorkTempFile(String prefix, String suffix) throws IOException {
                 return Files.createTempFile(workDir, prefix, suffix);
+            }
+
+            @Override
+            public void deleteWorkTempFile(Path tempFile) {
+                deleteQuietly(tempFile);
             }
         };
         RecordingUiSyncStore cumStore = new RecordingUiSyncStore();
@@ -241,6 +261,11 @@ class UiSyncTaskTest {
             public Path createWorkTempFile(String prefix, String suffix) throws IOException {
                 return Files.createTempFile(workDir, prefix, suffix);
             }
+
+            @Override
+            public void deleteWorkTempFile(Path tempFile) {
+                deleteQuietly(tempFile);
+            }
         };
 
         RecordingUiSyncStore store = new RecordingUiSyncStore();
@@ -272,6 +297,11 @@ class UiSyncTaskTest {
             public Path createWorkTempFile(String prefix, String suffix) throws IOException {
                 return Files.createTempFile(tempDir, prefix, suffix);
             }
+
+            @Override
+            public void deleteWorkTempFile(Path tempFile) {
+                deleteQuietly(tempFile);
+            }
         };
 
         UiSyncTask task = new UiSyncTask(
@@ -284,6 +314,14 @@ class UiSyncTaskTest {
         assertThatThrownBy(() -> task.sync(new SyncContext("26.12.0.136340", null)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("messages-*.js");
+    }
+
+    private static void deleteQuietly(Path tempFile) {
+        try {
+            Files.deleteIfExists(tempFile);
+        } catch (IOException ignored) {
+            // Test stub cleanup
+        }
     }
 
     static void writeCompressibleJarEntry(Path jarPath, String entryName, int uncompressedBytes) throws IOException {

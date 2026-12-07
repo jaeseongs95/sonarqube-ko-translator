@@ -16,4 +16,6 @@ public interface ContainerBridge {
     }
 
     Path createWorkTempFile(String prefix, String suffix) throws IOException;
+
+    void deleteWorkTempFile(Path tempFile);
 }

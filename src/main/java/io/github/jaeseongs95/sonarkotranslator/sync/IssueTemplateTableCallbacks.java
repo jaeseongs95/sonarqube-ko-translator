@@ -4,7 +4,6 @@ import io.github.jaeseongs95.sonarkotranslator.service.HashUtils;
 import io.github.jaeseongs95.sonarkotranslator.sync.BoundedJarReader.DecompressionBudget;
 import io.github.jaeseongs95.sonarkotranslator.sync.IncrementalDiffExecutor.DiffCallbacks;
 import io.github.jaeseongs95.sonarkotranslator.sync.IncrementalDiffExecutor.ExistingState;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -78,7 +77,7 @@ final class IssueTemplateTableCallbacks {
                 containerBridge.copyFromContainer(remoteJar, tmpJar, budget.maxJarFileBytes());
                 scanner.scan(tmpJar, fileName, budget, sourceMap);
             } finally {
-                Files.deleteIfExists(tmpJar);
+                containerBridge.deleteWorkTempFile(tmpJar);
             }
         }
 

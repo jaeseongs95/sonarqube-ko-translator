@@ -77,6 +77,20 @@ public class DockerContainerBridge implements ContainerBridge {
         return Files.createTempFile(workDirReal, prefix, suffix).toAbsolutePath().normalize();
     }
 
+    @Override
+    public void deleteWorkTempFile(Path tempFile) {
+        if (tempFile == null) {
+            return;
+        }
+        try {
+            Path safeDest = validateDestinationPath(tempFile);
+            Path workDirReal = resolveExistingVerifiedWorkDir();
+            deleteDestIfParentStillVerified(safeDest, workDirReal);
+        } catch (IllegalArgumentException | IOException ignored) {
+            // Refuse to delete through a missing, swapped, or unverified work-dir ancestor chain
+        }
+    }
+
     Path resolveWorkDir() {
         String trimmed = validateRawHostPath(props.getWorkDir(), "work-dir");
         return validateNormalizedHostPath(Path.of(trimmed).toAbsolutePath().normalize(), "work-dir");
@@ -86,6 +100,12 @@ public class DockerContainerBridge implements ContainerBridge {
         Path workDir = resolveWorkDir();
         verifyDirectoryAncestorsNoFollow(workDir, true);
         Files.createDirectories(workDir);
+        verifyDirectoryAncestorsNoFollow(workDir, false);
+        return workDir.toRealPath(LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private Path resolveExistingVerifiedWorkDir() throws IOException {
+        Path workDir = resolveWorkDir();
         verifyDirectoryAncestorsNoFollow(workDir, false);
         return workDir.toRealPath(LinkOption.NOFOLLOW_LINKS);
     }
