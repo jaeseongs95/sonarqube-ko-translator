@@ -220,6 +220,25 @@ class TarSingleFileExtractorTest {
         assertThatThrownBy(() -> TarSingleFileExtractor.parseTarNumber(badOctal, 0, badOctal.length))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("octal");
+
+        // Octal 64-bit signed overflow boundary: 21 sevens (and leading-zero 22-byte) == Long.MAX_VALUE;
+        // 2^63 ("1" + 21 zeros) and 22 sevens must throw Octal tar header field overflow instead of wrapping negative
+        byte[] maxOctal = "777777777777777777777".getBytes(StandardCharsets.US_ASCII);
+        assertThat(TarSingleFileExtractor.parseTarNumber(maxOctal, 0, maxOctal.length)).isEqualTo(Long.MAX_VALUE);
+
+        byte[] maxOctalLeadingZero = "0777777777777777777777".getBytes(StandardCharsets.US_ASCII);
+        assertThat(TarSingleFileExtractor.parseTarNumber(maxOctalLeadingZero, 0, maxOctalLeadingZero.length))
+                .isEqualTo(Long.MAX_VALUE);
+
+        byte[] octalSignOverflow = "1000000000000000000000".getBytes(StandardCharsets.US_ASCII);
+        assertThatThrownBy(() -> TarSingleFileExtractor.parseTarNumber(octalSignOverflow, 0, octalSignOverflow.length))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Octal tar header field overflow");
+
+        byte[] octal22Sevens = "7777777777777777777777".getBytes(StandardCharsets.US_ASCII);
+        assertThatThrownBy(() -> TarSingleFileExtractor.parseTarNumber(octal22Sevens, 0, octal22Sevens.length))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Octal tar header field overflow");
     }
 
     @Test

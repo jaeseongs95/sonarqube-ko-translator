@@ -363,6 +363,9 @@ final class TarSingleFileExtractor {
             if (digit < 0 || digit > 7) {
                 throw new IOException("Invalid octal digit in tar header");
             }
+            if ((val >>> 60) != 0) {
+                throw new IOException("Octal tar header field overflow");
+            }
             val = (val << 3) + digit;
         }
         return val;
