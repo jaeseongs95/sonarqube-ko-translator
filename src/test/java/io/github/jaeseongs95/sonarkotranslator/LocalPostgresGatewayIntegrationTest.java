@@ -78,6 +78,17 @@ class LocalPostgresGatewayIntegrationTest {
                 }
             });
             mockUpstream.createContext("/api/rules/search", exchange -> {
+                String query = exchange.getRequestURI().getRawQuery();
+                if (query != null && query.contains("auth=required")) {
+                    byte[] unauthorized = "{\"errors\":[{\"msg\":\"Authentication is required\"}]}"
+                            .getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(401, unauthorized.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(unauthorized);
+                    }
+                    return;
+                }
                 String json = """
                         {
                           "total": 1,
@@ -355,6 +366,19 @@ class LocalPostgresGatewayIntegrationTest {
         JsonNode enRulesSearchItem = objectMapper.readTree(enRulesSearchRes.body()).get("rules").get(0);
         assertEquals(ruleNameSrc, enRulesSearchItem.get("name").asString());
         assertFalse(enRulesSearchRes.body().contains("비준수"));
+
+        HttpResponse<String> unauthRulesSearchRes = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/rules/search?ps=1&auth=required"))
+                .header("Accept-Language", "ko-KR,ko;q=0.9")
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, unauthRulesSearchRes.statusCode());
+        assertTrue(unauthRulesSearchRes.headers().firstValue("Content-Type").orElse("").contains("application/json"));
+        assertEquals("{\"errors\":[{\"msg\":\"Authentication is required\"}]}", unauthRulesSearchRes.body());
+        assertEquals(
+                String.valueOf("{\"errors\":[{\"msg\":\"Authentication is required\"}]}".getBytes(StandardCharsets.UTF_8).length),
+                unauthRulesSearchRes.headers().firstValue("Content-Length").orElse("")
+        );
 
         HttpResponse<String> dashRes = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + serverPort + "/api/v2/dashboards"))
